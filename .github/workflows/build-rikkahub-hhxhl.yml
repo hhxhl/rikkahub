@@ -9,6 +9,11 @@ on:
         required: true
         default: 'master-hhxhl'
         type: string
+      run_unit_tests:
+        description: 'Run core JVM regression tests before building'
+        required: false
+        default: true
+        type: boolean
       upload_name:
         description: 'Artifact name'
         required: false
@@ -62,6 +67,28 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ runner.os }}-gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+
+      - name: Run core JVM regression tests
+        if: inputs.run_unit_tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --stacktrace \
+            :app:testGithubDebugUnitTest \
+            :ai:testDebugUnitTest \
+            :local-llm:testDebugUnitTest \
+            :common:testDebugUnitTest \
+            :document:testDebugUnitTest \
+            :material3:testDebugUnitTest \
+            :mediagen:testDebugUnitTest \
+            :oauth:testDebugUnitTest \
+            :search:testDebugUnitTest \
+            :speech:testDebugUnitTest \
+            :terminal:testDebugUnitTest \
+            :ui:testDebugUnitTest \
+            :web:testDebugUnitTest \
+            :workspace:testDebugUnitTest
 
       - name: Restore release keystore
         env:
