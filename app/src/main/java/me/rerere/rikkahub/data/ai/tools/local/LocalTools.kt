@@ -32,7 +32,7 @@ class LocalTools(
 
     val calendarQueryTool by lazy { buildCalendarQueryTool(context) }
 
-    val calendarCreateTool by lazy { buildCalendarCreateTool(context) }
+    val calendarManageTool by lazy { buildCalendarManageTool(context) }
 
     val chartDisplayTool by lazy { buildChartDisplayTool() }
 
@@ -82,7 +82,7 @@ class LocalTools(
         }
         if (options.contains(LocalToolOption.Calendar)) {
             tools.add(calendarQueryTool)
-            tools.add(calendarCreateTool)
+            tools.add(calendarManageTool)
         }
         if (options.contains(LocalToolOption.ChartDisplay)) {
             tools.add(chartDisplayTool)

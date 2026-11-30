@@ -599,6 +599,23 @@ object CalendarCreateToolUI : ToolUIRenderer {
     }
 }
 
+object CalendarManageToolUI : ToolUIRenderer {
+    override val toolName: String = "calendar_manage"
+
+    override fun icon(context: ToolUIContext): ImageVector =
+        if (context.arguments.getStringContent("action") == "create") HugeIcons.CalendarAdd01
+        else HugeIcons.Calendar03
+
+    @Composable
+    override fun title(context: ToolUIContext): String =
+        if (context.arguments.getStringContent("action") == "create") {
+            stringResource(R.string.chat_message_tool_calendar_create, context.arguments.getStringContent("title") ?: "")
+        } else {
+            stringResource(R.string.chat_message_tool_call_generic,
+                toolName + ": " + (context.arguments.getStringContent("action") ?: ""))
+        }
+}
+
 object ChartDisplayToolUI : ToolUIRenderer {
     override val toolName: String = "chart_display"
 
