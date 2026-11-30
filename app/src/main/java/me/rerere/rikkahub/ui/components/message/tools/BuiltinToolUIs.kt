@@ -616,6 +616,33 @@ object CalendarManageToolUI : ToolUIRenderer {
         }
 }
 
+object TaskQueryToolUI : ToolUIRenderer {
+    override val toolName: String = "task_query"
+
+    override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Calendar03
+
+    @Composable
+    override fun title(context: ToolUIContext): String =
+        stringResource(R.string.chat_message_tool_task_query)
+}
+
+object TaskManageToolUI : ToolUIRenderer {
+    override val toolName: String = "task_manage"
+
+    override fun icon(context: ToolUIContext): ImageVector = HugeIcons.Calendar03
+
+    @Composable
+    override fun title(context: ToolUIContext): String =
+        when (context.arguments.getStringContent("action")) {
+            "create" -> stringResource(R.string.chat_message_tool_task_create)
+            "update" -> stringResource(R.string.chat_message_tool_task_update)
+            "delete" -> stringResource(R.string.chat_message_tool_task_delete)
+            "complete" -> stringResource(R.string.chat_message_tool_task_complete)
+            "reopen" -> stringResource(R.string.chat_message_tool_task_reopen)
+            else -> stringResource(R.string.chat_message_tool_call_generic, toolName)
+        }
+}
+
 object ChartDisplayToolUI : ToolUIRenderer {
     override val toolName: String = "chart_display"
 

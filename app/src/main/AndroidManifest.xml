@@ -21,6 +21,8 @@
     tools:ignore="ProtectedPermissions" />
   <uses-permission android:name="android.permission.READ_CALENDAR" />
   <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+  <uses-permission android:name="ws.xsoh.etar.permission.READ_TASKS" />
+  <uses-permission android:name="ws.xsoh.etar.permission.WRITE_TASKS" />
 
   <uses-feature
     android:name="android.hardware.camera"
@@ -30,6 +32,7 @@
     android:required="false" />
 
   <queries>
+    <provider android:authorities="ws.xsoh.etar.tasks" />
     <intent>
       <action android:name="android.intent.action.TTS_SERVICE" />
     </intent>

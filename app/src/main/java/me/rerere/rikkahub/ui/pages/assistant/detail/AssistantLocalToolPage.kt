@@ -14,6 +14,7 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -43,6 +44,9 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
+import me.rerere.rikkahub.data.ai.tools.local.TASK_READ_PERMISSION
+import me.rerere.rikkahub.data.ai.tools.local.TASK_WRITE_PERMISSION
+import me.rerere.rikkahub.data.ai.tools.local.isTaskProviderAvailable
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.phoneuse.isPhoneUseCheckedInSystem
@@ -142,6 +146,28 @@ private fun AssistantLocalToolContent(
         )
     )
     PermissionManager(permissionState = calendarPermissionState)
+
+    var taskProviderAvailable by remember { mutableStateOf(isTaskProviderAvailable(context)) }
+    LifecycleResumeEffect(Unit) {
+        taskProviderAvailable = isTaskProviderAvailable(context)
+        onPauseOrDispose {}
+    }
+    val taskPermissions = remember {
+        setOf(
+            PermissionInfo(
+                permission = TASK_READ_PERMISSION,
+                displayName = { Text(stringResource(R.string.permission_task_read)) },
+                usage = { Text(stringResource(R.string.permission_task_read_desc)) },
+            ),
+            PermissionInfo(
+                permission = TASK_WRITE_PERMISSION,
+                displayName = { Text(stringResource(R.string.permission_task_write)) },
+                usage = { Text(stringResource(R.string.permission_task_write_desc)) },
+            ),
+        )
+    }
+    val taskPermissionState = rememberPermissionState(taskPermissions)
+    PermissionManager(permissionState = taskPermissionState)
 
     fun toggleLocalTool(option: LocalToolOption, enabled: Boolean) {
         // 没有悬浮窗就看不到 AI 在做什么、也不方便随时停下，先去把它打开，这次不开启工具
@@ -269,8 +295,19 @@ private fun AssistantLocalToolContent(
             toolItem(
                 option = LocalToolOption.Calendar,
                 icon = HugeIcons.Calendar03,
-                title = R.string.assistant_page_local_tools_calendar_title,
-                description = R.string.assistant_page_local_tools_calendar_desc,
+                title = { Text(stringResource(R.string.assistant_page_local_tools_calendar_title)) },
+                description = {
+                    Column {
+                        Text(stringResource(R.string.assistant_page_local_tools_calendar_desc))
+                        if (taskProviderAvailable && LocalToolOption.Calendar in assistant.localTools &&
+                            !taskPermissionState.allPermissionsGranted
+                        ) {
+                            TextButton(onClick = { taskPermissionState.requestPermissions() }) {
+                                Text(stringResource(R.string.assistant_page_local_tools_task_permission))
+                            }
+                        }
+                    }
+                },
             )
             toolItem(
                 option = LocalToolOption.ChartDisplay,

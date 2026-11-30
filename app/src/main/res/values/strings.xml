@@ -448,7 +448,7 @@
   <string name="permission_calendar_read">Read Calendar</string>
   <string name="permission_calendar_read_desc">Read calendar events to answer your schedule-related questions</string>
   <string name="permission_calendar_write">Write Calendar</string>
-  <string name="permission_calendar_write_desc">Create calendar events on your behalf</string>
+  <string name="permission_calendar_write_desc">Create, update and delete calendar events on your behalf</string>
   <string name="permission_permanently_denied">Permanently Denied</string>
   <string name="permission_required">Required</string>
   <string name="photo">Photo</string>
@@ -1277,7 +1277,7 @@
   <string name="chat_message_tool_screen_time">Read screen time</string>
   <string name="tool_ui_screen_time_total">Total screen time</string>
   <string name="assistant_page_local_tools_calendar_title">Calendar</string>
-  <string name="assistant_page_local_tools_calendar_desc">Let the AI query and create calendar events</string>
+  <string name="assistant_page_local_tools_calendar_desc">Let AI query and manage calendar events and Etar tasks</string>
   <string name="chat_message_tool_calendar_query">Query calendar events</string>
   <string name="chat_message_tool_calendar_create">Create event: %1$s</string>
   <string name="chat_page_move_to_folder">Move to Folder</string>
@@ -1964,4 +1964,15 @@
     <string name="chat_message_local_history_trimmed">History trimmed</string>
     <string name="chat_message_local_yes">Yes</string>
     <string name="chat_message_local_no">No</string>
+  <string name="permission_task_read">Read tasks</string>
+  <string name="permission_task_read_desc">Read Etar tasks and task lists</string>
+  <string name="permission_task_write">Write tasks</string>
+  <string name="permission_task_write_desc">Create, edit, delete and complete Etar tasks</string>
+  <string name="assistant_page_local_tools_task_permission">Grant task access</string>
+  <string name="chat_message_tool_task_query">Query tasks</string>
+  <string name="chat_message_tool_task_create">Create task</string>
+  <string name="chat_message_tool_task_update">Update task</string>
+  <string name="chat_message_tool_task_delete">Delete task</string>
+  <string name="chat_message_tool_task_complete">Complete task</string>
+  <string name="chat_message_tool_task_reopen">Reopen task</string>
 </resources>

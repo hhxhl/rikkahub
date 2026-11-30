@@ -34,6 +34,9 @@ class LocalTools(
 
     val calendarManageTool by lazy { buildCalendarManageTool(context) }
 
+    val taskQueryTool by lazy { buildTaskQueryTool(context) }
+    val taskManageTool by lazy { buildTaskManageTool(context) }
+
     val chartDisplayTool by lazy { buildChartDisplayTool() }
 
     private val deviceVolumeTool by lazy { buildDeviceTool(context, "volume") }
@@ -83,6 +86,10 @@ class LocalTools(
         if (options.contains(LocalToolOption.Calendar)) {
             tools.add(calendarQueryTool)
             tools.add(calendarManageTool)
+            if (isTaskProviderAvailable(context)) {
+                tools.add(taskQueryTool)
+                tools.add(taskManageTool)
+            }
         }
         if (options.contains(LocalToolOption.ChartDisplay)) {
             tools.add(chartDisplayTool)

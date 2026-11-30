@@ -1255,9 +1255,9 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="permission_calendar_read">读取日历</string>
   <string name="permission_calendar_read_desc">读取日历事件，以回答您与日程相关的问题</string>
   <string name="permission_calendar_write">写入日历</string>
-  <string name="permission_calendar_write_desc">代表您创建日历事件</string>
+  <string name="permission_calendar_write_desc">代表您新建、修改和删除日程</string>
   <string name="assistant_page_local_tools_calendar_title">日历</string>
-  <string name="assistant_page_local_tools_calendar_desc">让AI查询和创建日历事件</string>
+  <string name="assistant_page_local_tools_calendar_desc">让 AI 查询和管理日程及 Etar 任务</string>
   <string name="chat_message_tool_calendar_query">查询日历事件</string>
   <string name="chat_message_tool_calendar_create">创建事件: %1$s</string>
   <string name="chat_page_move_to_folder">移动到文件夹</string>
@@ -1966,4 +1966,15 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
     <string name="chat_message_local_history_trimmed">历史裁剪</string>
     <string name="chat_message_local_yes">是</string>
     <string name="chat_message_local_no">无</string>
+  <string name="permission_task_read">读取任务</string>
+  <string name="permission_task_read_desc">读取 Etar 任务和列表</string>
+  <string name="permission_task_write">写入任务</string>
+  <string name="permission_task_write_desc">新建、修改、删除及完成 Etar 任务</string>
+  <string name="assistant_page_local_tools_task_permission">授予任务访问权限</string>
+  <string name="chat_message_tool_task_query">查询任务</string>
+  <string name="chat_message_tool_task_create">新建任务</string>
+  <string name="chat_message_tool_task_update">修改任务</string>
+  <string name="chat_message_tool_task_delete">删除任务</string>
+  <string name="chat_message_tool_task_complete">完成任务</string>
+  <string name="chat_message_tool_task_reopen">重新打开任务</string>
 </resources>
