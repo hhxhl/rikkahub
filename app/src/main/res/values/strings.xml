@@ -1277,7 +1277,7 @@
   <string name="chat_message_tool_screen_time">Read screen time</string>
   <string name="tool_ui_screen_time_total">Total screen time</string>
   <string name="assistant_page_local_tools_calendar_title">Calendar</string>
-  <string name="assistant_page_local_tools_calendar_desc">Let AI query and manage calendar events and Etar tasks</string>
+  <string name="assistant_page_local_tools_calendar_desc">Let AI query and manage calendar events and tasks</string>
   <string name="chat_message_tool_calendar_query">Query calendar events</string>
   <string name="chat_message_tool_calendar_create">Create event: %1$s</string>
   <string name="chat_page_move_to_folder">Move to Folder</string>
