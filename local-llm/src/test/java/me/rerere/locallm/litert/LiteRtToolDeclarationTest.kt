@@ -165,6 +165,38 @@ class LiteRtToolDeclarationTest {
     }
 
     @Test
+    fun `JavaScript declaration is compact without changing its input schema`() {
+        val originalDescription = "Execute JavaScript code using QuickJS engine (ES2020). " +
+            "The result is the value of the last expression in the code. " +
+            "For calculations with decimals, use toFixed() to control precision. " +
+            "Console output (log/info/warn/error) is captured and returned in 'logs' field. " +
+            "No DOM or Node.js APIs available. " +
+            "Example: '1 + 2' returns 3; 'const x = 5; x * 2' returns 10."
+        val schema = InputSchema.Obj(
+            properties = buildJsonObject {
+                put("code", buildJsonObject {
+                    put("type", "string")
+                    put("description", "The JavaScript code to execute")
+                })
+            },
+            required = listOf("code"),
+        )
+        val t = tool(name = "eval_javascript", description = originalDescription, schema = schema)
+        val declaration = LiteRtToolDeclaration(t)
+        val compact = describe(t)
+        val params = compact["parameters"]!!.jsonObject
+        assertEquals("eval_javascript", compact["name"]!!.jsonPrimitive.content)
+        assertEquals(setOf("code"), params["properties"]!!.jsonObject.keys)
+        assertEquals("string", params["properties"]!!.jsonObject["code"]!!.jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals(listOf("code"), params["required"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertTrue(compact["description"]!!.jsonPrimitive.content.contains("Last expression"))
+        assertEquals(originalDescription, t.description)
+        assertEquals("The JavaScript code to execute", schema.properties["code"]!!.jsonObject["description"]!!.jsonPrimitive.content)
+        val bytes = declaration.declarationJson.toByteArray(Charsets.UTF_8).size + 48
+        assertTrue("JavaScript declaration uses $bytes bytes", bytes <= 300)
+    }
+
+    @Test
     fun `unknown tools and future parameters retain original descriptions`() {
         val properties = buildJsonObject {
             put("future_field", buildJsonObject {

@@ -48,6 +48,8 @@ internal fun localToolDescription(name: String, cloudDescription: String): Strin
         "Read a web page from its URL."
     "get_time_info" ->
         "Get the current device date, local time and timezone. Use for questions about now."
+    "eval_javascript" ->
+        "Run ES2020 JavaScript for calculations. Last expression is result; console logs captured. No DOM/Node.js."
     "calendar" ->
         "Events: create(title,start); list calendars; query(begin/end/range); update/delete(event_id). ISO-8601. Omit calendar_id for default. Write OK only on success=true."
     "task" ->
@@ -56,7 +58,7 @@ internal fun localToolDescription(name: String, cloudDescription: String): Strin
 }
 
 /**
- * Compact known calendar/task parameters and the common web search keyword description.
+ * Compact known calendar/task/JavaScript parameters and the common web search keyword description.
  * Preserve all schema constraints,
  * unknown/new fields and the original tool schema used by other providers.
  */
@@ -71,6 +73,7 @@ internal fun localToolProperties(name: String, properties: JsonObject): JsonObje
             ("description" to JsonPrimitive("Concise keywords in source language; keep names/errors verbatim.")))))
     }
     val known = when (name) {
+        "eval_javascript" -> setOf("code")
         "calendar" -> setOf("action", "calendar_id", "event_id", "begin", "end", "range", "query", "limit", "title", "description", "location", "start", "all_day")
         "task" -> setOf("action", "list_id", "task_id", "status", "query", "range", "begin", "end", "limit", "title", "description", "start", "due", "all_day", "priority", "reminder")
         else -> return properties
