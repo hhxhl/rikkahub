@@ -277,7 +277,7 @@ fun ProviderConfigureLiteRT(
             HorizontalDivider()
             LiteRtNumericSettingRow(
                 title = "工具预算比例",
-                description = "扣除回复预留、模板开销和实际系统消息后，剩余输入字节预算中工具声明可占用的最大比例（10–90%）；未用部分仍可用于对话历史。",
+                description = "扣除回复预留、模板开销和实际系统消息后，剩余输入 Token 预算中工具声明可占用的最大比例（10–90%）；未用部分仍可用于对话历史。",
                 value = toolBudgetPercentField,
                 onValueChange = { toolBudgetPercentField = it },
                 unit = "%",

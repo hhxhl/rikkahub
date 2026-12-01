@@ -116,33 +116,42 @@ class LiteRtToolDeclarationBudgetTest {
 
     @Test
     fun `input budget grows with actual Engine context`() {
-        assertTrue(LiteRtProvider.promptByteBudget(8192) > LiteRtProvider.promptByteBudget(4096))
-        assertTrue(LiteRtProvider.promptByteBudget(16384) > LiteRtProvider.promptByteBudget(8192))
+        assertTrue(LiteRtProvider.promptTokenBudget(8192) > LiteRtProvider.promptTokenBudget(4096))
+        assertTrue(LiteRtProvider.promptTokenBudget(16384) > LiteRtProvider.promptTokenBudget(8192))
     }
 
     @Test
     fun `small 1280-token models reserve space for dialogue rather than tool schemas`() {
-        assertEquals(0, LiteRtProvider.toolDeclarationByteBudget(1280, 500))
-        assertTrue(LiteRtProvider.historyByteBudget(1280, 500, 0) > 0)
+        assertEquals(0, LiteRtProvider.toolDeclarationTokenBudget(1280, 250))
+        assertTrue(LiteRtProvider.historyTokenBudget(1280, 250, 0) > 0)
     }
 
     @Test
     fun `default threshold still blocks native tools at 1280 tokens`() {
-        assertEquals(0, LiteRtProvider.toolDeclarationByteBudget(1280, 500, 25, 1280))
-        assertTrue(LiteRtProvider.toolDeclarationByteBudget(1281, 500, 25, 1280) > 0)
+        assertEquals(0, LiteRtProvider.toolDeclarationTokenBudget(1280, 250, 25, 1280))
+        assertTrue(LiteRtProvider.toolDeclarationTokenBudget(1281, 250, 25, 1280) > 0)
     }
 
     @Test
     fun `zero threshold allows tools when declaration budget has space`() {
-        val budget = LiteRtProvider.toolDeclarationByteBudget(1280, 500, 25, 0)
-        assertEquals(614, budget)
-        assertEquals(0, LiteRtProvider.toolDeclarationByteBudget(1280, 2000, 25, 0))
+        val budget = LiteRtProvider.toolDeclarationTokenBudget(1280, 250, 25, 0)
+        assertEquals(307, budget)
+        assertEquals(0, LiteRtProvider.toolDeclarationTokenBudget(1280, 1000, 25, 0))
     }
 
     @Test
     fun `custom threshold suppresses tools even above former 1280 cutoff`() {
-        assertEquals(0, LiteRtProvider.toolDeclarationByteBudget(2048, 500, 25, 2048))
-        assertTrue(LiteRtProvider.toolDeclarationByteBudget(2049, 500, 25, 2048) > 0)
+        assertEquals(0, LiteRtProvider.toolDeclarationTokenBudget(2048, 250, 25, 2048))
+        assertTrue(LiteRtProvider.toolDeclarationTokenBudget(2049, 250, 25, 2048) > 0)
+    }
+
+    @Test
+    fun `text estimation rounds up without overflowing`() {
+        assertEquals(0, LiteRtProvider.estimateTextTokens(0))
+        assertEquals(1, LiteRtProvider.estimateTextTokens(1))
+        assertEquals(2, LiteRtProvider.estimateTextTokens(3))
+        assertEquals(82, LiteRtProvider.estimateTextTokens(164))
+        assertEquals(Int.MAX_VALUE, LiteRtProvider.estimateTextTokens(Long.MAX_VALUE))
     }
 
     @Test
@@ -150,81 +159,81 @@ class LiteRtToolDeclarationBudgetTest {
         val json = "a".repeat(100)
         for (name in listOf("search_web", "scrape_web", "get_time_info", "eval_javascript",
             "ask_user", "chart_display", "calendar", "task")) {
-            assertEquals(115, LiteRtProvider.toolDeclarationBudgetBytes(name, json))
+            assertEquals(58, LiteRtProvider.estimateToolTokens(name, json))
         }
-        assertEquals(52, LiteRtProvider.toolDeclarationBudgetBytes("task", "abcdef"))
-        assertEquals(49, LiteRtProvider.toolDeclarationBudgetBytes("task", "a"))
+        assertEquals(26, LiteRtProvider.estimateToolTokens("task", "abcdef"))
+        assertEquals(25, LiteRtProvider.estimateToolTokens("task", "a"))
     }
 
     @Test
     fun `unknown and non ASCII declarations keep conservative accounting`() {
-        assertEquals(148, LiteRtProvider.toolDeclarationBudgetBytes("custom_mcp", "a".repeat(100)))
-        assertEquals(52, LiteRtProvider.toolDeclarationBudgetBytes("task", "a中"))
-        assertEquals(52, LiteRtProvider.toolDeclarationBudgetBytes("task", "😀"))
+        assertEquals(74, LiteRtProvider.estimateToolTokens("custom_mcp", "a".repeat(100)))
+        assertEquals(26, LiteRtProvider.estimateToolTokens("task", "a中"))
+        assertEquals(26, LiteRtProvider.estimateToolTokens("task", "😀"))
     }
 
     @Test
     fun `tool estimate uses same accounting for selection history and output`() {
-        val tools = LiteRtProvider.toolDeclarationBudgetBytes("calendar", "a".repeat(1000)) +
-            LiteRtProvider.toolDeclarationBudgetBytes("task", "a".repeat(800))
-        assertEquals(1297, tools)
-        val system = 164
-        val input = LiteRtProvider.promptByteBudget(4096, 25)
-        val history = LiteRtProvider.historyByteBudget(4096, system, tools, 25)
+        val tools = LiteRtProvider.estimateToolTokens("calendar", "a".repeat(1000)) +
+            LiteRtProvider.estimateToolTokens("task", "a".repeat(800))
+        assertEquals(649, tools)
+        val system = 82
+        val input = LiteRtProvider.promptTokenBudget(4096, 25)
+        val history = LiteRtProvider.historyTokenBudget(4096, system, tools, 25)
         assertEquals(input, system + tools + history)
-        assertTrue(tools <= LiteRtProvider.toolDeclarationByteBudget(4096, system, 25, 1024, 50))
+        assertTrue(tools <= LiteRtProvider.toolDeclarationTokenBudget(4096, system, 25, 1024, 50))
         assertEquals(3269, LiteRtProvider.outputTokenLimit(4096, system + tools, 4096))
     }
 
     @Test
     fun `tool budget share defaults to half and can be adjusted`() {
-        val input = LiteRtProvider.promptByteBudget(4096, 25)
-        val system = 164
-        assertEquals(5952, input)
-        assertEquals(2894, LiteRtProvider.toolDeclarationByteBudget(4096, system, 25, 1024))
-        for ((percent, expected) in listOf(10 to 578, 50 to 2894, 70 to 4051, 90 to 5209)) {
-            val tools = LiteRtProvider.toolDeclarationByteBudget(4096, system, 25, 1024, percent)
+        val input = LiteRtProvider.promptTokenBudget(4096, 25)
+        val system = 82
+        assertEquals(2976, input)
+        assertEquals(1447, LiteRtProvider.toolDeclarationTokenBudget(4096, system, 25, 1024))
+        for ((percent, expected) in listOf(10 to 289, 50 to 1447, 70 to 2025, 90 to 2604)) {
+            val tools = LiteRtProvider.toolDeclarationTokenBudget(4096, system, 25, 1024, percent)
             assertEquals(expected, tools)
-            val history = LiteRtProvider.historyByteBudget(4096, system, tools, 25)
+            val history = LiteRtProvider.historyTokenBudget(4096, system, tools, 25)
             assertEquals(input, system + tools + history)
             assertTrue(history >= (input - system) / 10)
         }
-        assertEquals(0, LiteRtProvider.toolDeclarationByteBudget(1024, system, 25, 1024, 90))
-        assertEquals(0, LiteRtProvider.toolDeclarationByteBudget(4096, input, 25, 1024, 90))
+        assertEquals(0, LiteRtProvider.toolDeclarationTokenBudget(1024, system, 25, 1024, 90))
+        assertEquals(0, LiteRtProvider.toolDeclarationTokenBudget(4096, input, 25, 1024, 90))
     }
 
     @Test
     fun `unused tool allocation is available for dialogue`() {
-        val actualTools = 2272
-        assertEquals(3516, LiteRtProvider.historyByteBudget(4096, 164, actualTools, 25))
+        val actualTools = 1136
+        assertEquals(1758, LiteRtProvider.historyTokenBudget(4096, 82, actualTools, 25))
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun `tool budget share above safe range is rejected`() {
-        LiteRtProvider.toolDeclarationByteBudget(4096, 164, toolBudgetPercent = 91)
+        LiteRtProvider.toolDeclarationTokenBudget(4096, 82, toolBudgetPercent = 91)
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun `tool budget share below safe range is rejected`() {
-        LiteRtProvider.toolDeclarationByteBudget(4096, 164, toolBudgetPercent = 9)
+        LiteRtProvider.toolDeclarationTokenBudget(4096, 82, toolBudgetPercent = 9)
     }
 
     @Test
     fun `tool and history budgets stay within current Engine allocation`() {
-        val budget = LiteRtProvider.promptByteBudget(8192)
-        val system = 780
-        val tool = LiteRtProvider.toolDeclarationByteBudget(8192, system)
-        val history = LiteRtProvider.historyByteBudget(8192, system, tool)
+        val budget = LiteRtProvider.promptTokenBudget(8192)
+        val system = 390
+        val tool = LiteRtProvider.toolDeclarationTokenBudget(8192, system)
+        val history = LiteRtProvider.historyTokenBudget(8192, system, tool)
         assertEquals(budget, system + tool + history)
-        assertTrue(history > 3000)
+        assertTrue(history > 1500)
     }
 
     @Test
     fun `enabled tools reduce allowed history without a fixed 3000-character cap`() {
-        val freeHistory = LiteRtProvider.historyByteBudget(16384, 500, 0)
-        val withTools = LiteRtProvider.historyByteBudget(16384, 500, 4000)
+        val freeHistory = LiteRtProvider.historyTokenBudget(16384, 250, 0)
+        val withTools = LiteRtProvider.historyTokenBudget(16384, 250, 2000)
         assertTrue(freeHistory > 3000)
-        assertEquals(freeHistory - 4000, withTools)
+        assertEquals(freeHistory - 2000, withTools)
     }
 }
 
@@ -269,11 +278,11 @@ class LiteRtEngineContextTokensTest {
         // The regression this guards: budget(ceiling) was handed to an engine sized at the
         // allocation, so the committed prefill could run past what the engine can hold.
         val engine = LiteRtProvider.engineContextTokens(4096, 32768)
-        val systemBytes = 500
-        val toolBytes = LiteRtProvider.toolDeclarationByteBudget(engine, systemBytes)
-        val historyBytes = LiteRtProvider.historyByteBudget(engine, systemBytes, toolBytes)
-        assertEquals(LiteRtProvider.promptByteBudget(engine),
-            systemBytes + toolBytes + historyBytes)
+        val systemTokens = 250
+        val toolTokens = LiteRtProvider.toolDeclarationTokenBudget(engine, systemTokens)
+        val historyTokens = LiteRtProvider.historyTokenBudget(engine, systemTokens, toolTokens)
+        assertEquals(LiteRtProvider.promptTokenBudget(engine),
+            systemTokens + toolTokens + historyTokens)
     }
 }
 
@@ -303,9 +312,9 @@ class LiteRtSystemMessageLimitTest {
 class LiteRtResponseReserveBudgetTest {
     @Test
     fun `explicit output maximum fits estimated remaining context`() {
-        assertEquals(3000, LiteRtProvider.outputTokenLimit(4096, 2000, 4096))
-        assertEquals(256, LiteRtProvider.outputTokenLimit(4096, 2000, 256))
-        assertEquals(null, LiteRtProvider.outputTokenLimit(4096, 2000, null))
+        assertEquals(3000, LiteRtProvider.outputTokenLimit(4096, 1000, 4096))
+        assertEquals(256, LiteRtProvider.outputTokenLimit(4096, 1000, 256))
+        assertEquals(null, LiteRtProvider.outputTokenLimit(4096, 1000, null))
         assertEquals("litert-request", localToolBatchId("litert-request-tool-0"))
         assertEquals(null, localToolBatchId("external-id"))
     }
@@ -313,30 +322,30 @@ class LiteRtResponseReserveBudgetTest {
 
     @Test
     fun `25 percent preserves the previous 1280-token default`() {
-        assertEquals(1728, LiteRtProvider.promptByteBudget(1280, 25))
-        assertEquals(LiteRtProvider.promptByteBudget(1280), LiteRtProvider.promptByteBudget(1280, 25))
+        assertEquals(864, LiteRtProvider.promptTokenBudget(1280, 25))
+        assertEquals(LiteRtProvider.promptTokenBudget(1280), LiteRtProvider.promptTokenBudget(1280, 25))
     }
 
     @Test
     fun `larger reserve leaves less room for input and history`() {
-        val defaultBudget = LiteRtProvider.promptByteBudget(1280, 25)
-        val largerReserve = LiteRtProvider.promptByteBudget(1280, 40)
-        assertEquals(1344, largerReserve)
+        val defaultBudget = LiteRtProvider.promptTokenBudget(1280, 25)
+        val largerReserve = LiteRtProvider.promptTokenBudget(1280, 40)
+        assertEquals(672, largerReserve)
         assertTrue(largerReserve < defaultBudget)
-        assertTrue(LiteRtProvider.historyByteBudget(1280, 300, 0, 40) <
-            LiteRtProvider.historyByteBudget(1280, 300, 0, 25))
+        assertTrue(LiteRtProvider.historyTokenBudget(1280, 150, 0, 40) <
+            LiteRtProvider.historyTokenBudget(1280, 150, 0, 25))
     }
 
     @Test
     fun `smaller reserve still protects minimum 256 output tokens`() {
-        assertEquals(1856, LiteRtProvider.promptByteBudget(1280, 10))
-        assertEquals(1856, LiteRtProvider.promptByteBudget(1280, 20))
+        assertEquals(928, LiteRtProvider.promptTokenBudget(1280, 10))
+        assertEquals(928, LiteRtProvider.promptTokenBudget(1280, 20))
     }
 
     @Test
     fun `tool budgets also honor the configured reserve`() {
-        assertTrue(LiteRtProvider.toolDeclarationByteBudget(4096, 300, 40) <
-            LiteRtProvider.toolDeclarationByteBudget(4096, 300, 25))
+        assertTrue(LiteRtProvider.toolDeclarationTokenBudget(4096, 150, 40) <
+            LiteRtProvider.toolDeclarationTokenBudget(4096, 150, 25))
     }
 }
 

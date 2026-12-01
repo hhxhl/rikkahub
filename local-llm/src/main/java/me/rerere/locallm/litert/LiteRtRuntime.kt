@@ -1419,12 +1419,14 @@ class LiteRtRuntime(
                             it.output.toByteArray(Charsets.UTF_8).size + 48
                     }
                 } else inputText.toByteArray(Charsets.UTF_8).size.toLong()
+                val inputTokens = LiteRtProvider.estimateTextTokens(inputBytes)
                 runCatching { conv.getTokenCount() }.getOrNull()?.takeIf { it >= 0 }?.let { occupied ->
-                    (instance.engineKey.maxNumTokens.toLong() - occupied - (inputBytes + 1) / 2 - 96)
+                    (instance.engineKey.maxNumTokens.toLong() - occupied - inputTokens -
+                        LiteRtProvider.TEMPLATE_OVERHEAD_TOKENS)
                         .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
                 }
             } else null
-            val reserve = maxOf(256, instance.engineKey.maxNumTokens * responseReservePercent / 100)
+            val reserve = LiteRtProvider.responseReserveTokens(instance.engineKey.maxNumTokens, responseReservePercent)
             if (warmRemaining != null && warmRemaining < reserve && preferContextCompression &&
                 history.count { it.role == ROLE_USER } > 1) {
                 android.util.Log.i("LiteRtRuntime", "Warm KV budget requests preflight compression")

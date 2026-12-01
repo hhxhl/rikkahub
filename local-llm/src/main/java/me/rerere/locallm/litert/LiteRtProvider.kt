@@ -231,7 +231,7 @@ class LiteRtProvider(
         val maxNumTokensOverride = runtimeSettings.maxNumTokensOverride
         val requestedMaxNumTokens = maxNumTokensOverride ?: contextCeiling?.coerceAtMost(32768) ?: config.maxTokens
         val effectiveMaxNumTokens = configuredContextTokens(config, contextCeiling, maxNumTokensOverride)
-        require(promptByteBudget(effectiveMaxNumTokens, runtimeSettings.responseReservePercent) > 0) {
+        require(promptTokenBudget(effectiveMaxNumTokens, runtimeSettings.responseReservePercent) > 0) {
             "The selected LiteRT context leaves no input budget; increase context or reduce response reserve."
         }
         if (requestedMaxNumTokens > effectiveMaxNumTokens) {
@@ -282,20 +282,21 @@ class LiteRtProvider(
         // No system-prompt tool catalogue is needed, and none is added: a duplicate
         // listing would only compete with the template's own rendering for context.
         //
-        // Declarations are charged in budget-equivalent bytes against the actual Engine
+        // All context budgets are expressed in estimated tokens against the actual Engine
         // allocation. Compact ASCII built-in schemas use a tool-specific estimate;
         // other schemas and dialogue retain the conservative UTF-8 byte estimate.
         // A tool that cannot fit is skipped intact rather than truncating its JSON schema.
         val contextTokens = effectiveMaxNumTokens
         val combinedSystem = trimmedSystemTexts.trim()
         val systemBytes = combinedSystem.toByteArray(Charsets.UTF_8).size
+        val systemTokens = estimateTextTokens(systemBytes.toLong())
         val reservePercent = runtimeSettings.responseReservePercent
         val toolThreshold = runtimeSettings.toolEnableThresholdTokens
         val toolBudgetPercent = runtimeSettings.toolBudgetPercent
-        val toolByteBudget = toolDeclarationByteBudget(
-            contextTokens, systemBytes, reservePercent, toolThreshold, toolBudgetPercent,
+        val toolTokenBudget = toolDeclarationTokenBudget(
+            contextTokens, systemTokens, reservePercent, toolThreshold, toolBudgetPercent,
         )
-        var toolBudgetBytesUsed = 0
+        var toolTokensUsed = 0
         var toolJsonBytesUsed = 0
         val droppedTools = mutableListOf<String>()
         val toolCapable = ModelAbility.TOOL in params.model.abilities ||
@@ -305,15 +306,15 @@ class LiteRtProvider(
             val declaration = LiteRtToolDeclaration(tool)
             val json = declaration.declarationJson
             val jsonBytes = json.toByteArray(Charsets.UTF_8).size
-            val cost = toolDeclarationBudgetBytes(tool.name, json)
-            val fits = cost <= toolByteBudget - toolBudgetBytesUsed
-            Log.i(TAG, "tool declaration: ${tool.name} json=${jsonBytes}B budget=${cost}B " +
-                "estimatedTokens=${(cost.toLong() + 1) / 2} status=${if (fits) "loaded" else "skipped"}")
+            val cost = estimateToolTokens(tool.name, json)
+            val fits = cost <= toolTokenBudget - toolTokensUsed
+            Log.i(TAG, "tool declaration: ${tool.name} json=${jsonBytes}B " +
+                "estimatedTokens=${cost}t status=${if (fits) "loaded" else "skipped"}")
             if (!fits) {
                 droppedTools += tool.name
                 null
             } else {
-                toolBudgetBytesUsed += cost
+                toolTokensUsed += cost
                 toolJsonBytesUsed += jsonBytes
                 declaration
             }
@@ -324,8 +325,8 @@ class LiteRtProvider(
             Log.i(
                 TAG,
                 "declared ${nativeTools.size}/${params.tools.size} tool(s) natively, " +
-                    "$toolBudgetBytesUsed/$toolByteBudget budget bytes " +
-                    "(json=${toolJsonBytesUsed}B, overhead=${nativeTools.size * TOOL_OVERHEAD_BYTES}B, " +
+                    "$toolTokensUsed/$toolTokenBudget estimated tokens " +
+                    "(json=${toolJsonBytesUsed}B, overhead=${nativeTools.size * TOOL_OVERHEAD_TOKENS}t, " +
                     "context ${contextTokens}t, threshold ${toolThreshold}t, tool budget ${toolBudgetPercent}%)",
             )
         }
@@ -354,15 +355,15 @@ class LiteRtProvider(
         // in the immediately-preceding ASSISTANT message's Tool part output.
         //
         // Trimming: adapt to the configured Engine context, actual tool declarations,
-        // system bytes and reserved response capacity. Drop whole older USER-led segments;
+        // system tokens and reserved response capacity. Drop whole older USER-led segments;
         // never leave an orphan ASSISTANT reply at the start or truncate the latest input.
         var trimmed = messages.filter {
             it.role != MessageRole.SYSTEM && it.role != MessageRole.TOOL
         }
         val untrimmedTurnCount = trimmed.size
-        val historyBudget = historyByteBudget(contextTokens, systemBytes, toolBudgetBytesUsed, reservePercent)
+        val historyBudget = historyTokenBudget(contextTokens, systemTokens, toolTokensUsed, reservePercent)
         var coldBlob = renderColdBlob(trimmed, historyBudget)
-        while (coldBlob.toByteArray(Charsets.UTF_8).size > historyBudget && trimmed.size > 1) {
+        while (estimateTextTokens(coldBlob.toByteArray(Charsets.UTF_8).size.toLong()) > historyBudget && trimmed.size > 1) {
             // Keep the existing summary; dropping it would forget all earlier turns.
             val checkpoint = trimmed.firstOrNull()?.takeIf { it.isContextCheckpoint }
             val tail = if (checkpoint == null) trimmed else trimmed.drop(1)
@@ -380,10 +381,11 @@ class LiteRtProvider(
                 "dropped=${untrimmedTurnCount - trimmed.size}")
         }
         val historyBytes = coldBlob.toByteArray(Charsets.UTF_8).size
-        if (historyBytes > historyBudget) {
+        val historyTokens = estimateTextTokens(historyBytes.toLong())
+        if (historyTokens > historyBudget) {
             throw LocalContextBudgetException(
-                "Latest message or retained summary exceeds the safe local context budget ($historyBytes > " +
-                    "$historyBudget UTF-8 bytes for ${contextTokens} tokens). " +
+                "Latest message or retained summary exceeds the safe local context budget ($historyTokens > " +
+                    "$historyBudget estimated tokens for ${contextTokens} tokens). " +
                     "Shorten the message, reduce enabled tools, or use a larger context model."
             )
         }
@@ -407,17 +409,16 @@ class LiteRtProvider(
                 )
             }.orEmpty()
 
-        // Budget bytes use the 2 B/token accounting unit; tool JSON may be charged
-        // at a discounted rate. Keep raw JSON size separate from the estimated cost.
+        // Keep actual UTF-8 sizes separate from estimated token costs.
         // LiteRT-LM does not expose an exact preflight token counter through this API.
-        val prefillBytes = systemBytes + toolBudgetBytesUsed + historyBytes
+        val prefillTokens = systemTokens + toolTokensUsed + historyTokens
         Log.i(
             TAG,
-            "prefill budget: system=${systemBytes}B tools=${toolBudgetBytesUsed}B " +
-                "history=${historyBytes}B total=${prefillBytes}B " +
-                "(tool json=${toolJsonBytesUsed}B, estimated input=${(prefillBytes.toLong() + 1) / 2}t, " +
-                    "input byte cap=${promptByteBudget(contextTokens, reservePercent)}B, " +
-                    "reserve=${reservePercent}%, engine=${contextTokens}t)",
+            "prefill budget: system=${systemTokens}t tools=${toolTokensUsed}t " +
+                "history=${historyTokens}t total=${prefillTokens}t " +
+                "(system bytes=${systemBytes}B, tool json=${toolJsonBytesUsed}B, history bytes=${historyBytes}B, " +
+                    "input token cap=${promptTokenBudget(contextTokens, reservePercent)}t, " +
+                    "reserve=${reservePercent}%, engine=${contextTokens}t; estimated)",
         )
 
         // Match Box: use the model's explicit vision configuration. A failed init is
@@ -557,7 +558,7 @@ class LiteRtProvider(
                     toolResults = toolResults,
                     images = turnImages,
                     audioClips = turnAudio,
-                    maxOutputToken = outputTokenLimit(effectiveMaxNumTokens, prefillBytes, params.maxTokens),
+                    maxOutputToken = outputTokenLimit(effectiveMaxNumTokens, prefillTokens, params.maxTokens),
                     preferContextCompression = params.preferContextCompression,
                     responseReservePercent = reservePercent,
                 ).collect { event ->
@@ -645,7 +646,9 @@ class LiteRtProvider(
     // representation of older results, the runtime detects the changed prefix and
     // restores the original MODEL/TOOL batches rather than reusing stale KV state.
     private fun toolOutputByteLimit(message: UIMessage, historyBudget: Int): Int =
-        (historyBudget / 2 / maxOf(1, message.getTools().count { it.isExecuted })).coerceAtLeast(1)
+        // The output compactor accepts a UTF-8 byte limit. Allocate half of the
+        // history tokens at 2 bytes/token, then divide among executed tools.
+        (historyBudget / maxOf(1, message.getTools().count { it.isExecuted })).coerceAtLeast(1)
 
     private fun localToolOutput(name: String, raw: String, limit: Int): String =
         compactLocalToolOutput(name, raw.ifBlank { "(no output)" }, limit).ifBlank { "?" }
@@ -829,8 +832,8 @@ class LiteRtProvider(
             "[Note: this model's vision encoder is unavailable on this device, so attached " +
                 "images were not analysed. Replying from text only.]\n\n"
 
-        /** Per-tool allowance for chat-template framing that is not present in JSON. */
-        private const val TOOL_OVERHEAD_BYTES = 48
+        internal const val TEMPLATE_OVERHEAD_TOKENS = 96
+        private const val TOOL_OVERHEAD_TOKENS = 24
 
         // Use a less conservative estimate for known compact local declarations.
         // Keep other tool names and non-ASCII schemas at 2 B/token.
@@ -839,51 +842,42 @@ class LiteRtProvider(
             "ask_user", "chart_display", "calendar", "task",
         )
 
-        /**
-         * Convert declaration JSON into the shared 2 B/token accounting unit.
-         * For compact ASCII built-ins, estimate 3 JSON bytes/token (charge 2/3
-         * of the raw bytes, rounded up). Keep the 48-byte framing allowance intact.
-         * This is a heuristic, not native tokenization or a capacity guarantee.
-         */
-        internal fun toolDeclarationBudgetBytes(name: String, json: String): Int {
-            val raw = json.toByteArray(Charsets.UTF_8).size.toLong()
-            val estimated = if (name in COMPACT_TOOL_NAMES && json.all { it.code <= 0x7F }) {
-                (raw * 2 + 2) / 3
-            } else {
-                raw
-            }
-            return (estimated + TOOL_OVERHEAD_BYTES).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        /** Round up at the boundary; all subsequent budgeting uses tokens. */
+        internal fun estimateTextTokens(utf8Bytes: Long): Int {
+            require(utf8Bytes >= 0)
+            return (utf8Bytes / 2 + utf8Bytes % 2).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         }
 
-        /** Conservative byte budget: reserve the configured share (at least 256t) for
-         *  output and another 96t for chat-template/native framing. UTF-8 bytes / 2 approximates an upper
-         *  token count for multilingual text more safely than 4 characters per token.
-         *  Tool costs are converted to this accounting unit before summation.
-         *  This is still a heuristic, not a replacement for SDK tokenization. */
-        internal fun outputTokenLimit(contextTokens: Int, prefillBytes: Int, requested: Int?): Int? {
+        /** Estimate JSON tokens directly, plus a per-tool template allowance. */
+        internal fun estimateToolTokens(name: String, json: String): Int {
+            val raw = json.toByteArray(Charsets.UTF_8).size.toLong()
+            val divisor = if (name in COMPACT_TOOL_NAMES && json.all { it.code <= 0x7F }) 3 else 2
+            return ((raw + divisor - 1) / divisor + TOOL_OVERHEAD_TOKENS)
+                .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        }
+
+        internal fun responseReserveTokens(contextTokens: Int, responseReservePercent: Int): Int {
+            require(responseReservePercent in 10..75)
+            return maxOf(256, (contextTokens.toLong() * responseReservePercent / 100).toInt())
+        }
+
+        internal fun outputTokenLimit(contextTokens: Int, prefillTokens: Int, requested: Int?): Int? {
             // Preserve model-default decode behavior when no limit was requested.
-            // For explicit limits, leave space for estimated input + template framing.
-            val available = (contextTokens - 96 - ((prefillBytes.toLong() + 1) / 2).toInt()).coerceAtLeast(1)
+            val available = (contextTokens.toLong() - TEMPLATE_OVERHEAD_TOKENS - prefillTokens)
+                .coerceAtLeast(1).toInt()
             return requested?.takeIf { it > 0 }?.coerceAtMost(available)
         }
 
-        internal fun promptByteBudget(contextTokens: Int, responseReservePercent: Int = 25): Int {
-            require(responseReservePercent in 10..75)
-            val response = maxOf(
-                256,
-                (contextTokens.toLong() * responseReservePercent / 100).toInt(),
-            )
-            val available = (contextTokens - response - 96).coerceAtLeast(0)
-            return (available.toLong() * 2).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        }
+        internal fun promptTokenBudget(contextTokens: Int, responseReservePercent: Int = 25): Int =
+            (contextTokens - responseReserveTokens(contextTokens, responseReservePercent) -
+                TEMPLATE_OVERHEAD_TOKENS).coerceAtLeast(0)
 
-        /** Cap declarations at the configured share of remaining input bytes (default 50%).
+        /** Cap tools at the configured share of remaining input tokens (default 50%).
          *  Unused declaration budget remains available to dialogue; the maximum share is 90%.
-         *  The user-configurable threshold defaults to 1280 to preserve the original
-         *  protection for tiny models; 0 disables only that cutoff, not byte budgeting. */
-        internal fun toolDeclarationByteBudget(
+         *  A zero enable threshold disables only the cutoff, not token budgeting. */
+        internal fun toolDeclarationTokenBudget(
             contextTokens: Int,
-            systemBytes: Int,
+            systemTokens: Int,
             responseReservePercent: Int = 25,
             toolEnableThresholdTokens: Int = 1280,
             toolBudgetPercent: Int = 50,
@@ -891,16 +885,16 @@ class LiteRtProvider(
             require(toolEnableThresholdTokens in 0..32768)
             require(toolBudgetPercent in 10..90)
             if (toolEnableThresholdTokens > 0 && contextTokens <= toolEnableThresholdTokens) return 0
-            val remaining = (promptByteBudget(contextTokens, responseReservePercent) - systemBytes).coerceAtLeast(0)
+            val remaining = (promptTokenBudget(contextTokens, responseReservePercent) - systemTokens).coerceAtLeast(0)
             return (remaining.toLong() * toolBudgetPercent / 100).toInt()
         }
 
-        internal fun historyByteBudget(
+        internal fun historyTokenBudget(
             contextTokens: Int,
-            systemBytes: Int,
-            toolBytes: Int,
+            systemTokens: Int,
+            toolTokens: Int,
             responseReservePercent: Int = 25,
-        ): Int = (promptByteBudget(contextTokens, responseReservePercent) - systemBytes - toolBytes).coerceAtLeast(0)
+        ): Int = (promptTokenBudget(contextTokens, responseReservePercent) - systemTokens - toolTokens).coerceAtLeast(0)
 
         /**
          * The context the engine is actually configured with: what was asked for, clamped to
