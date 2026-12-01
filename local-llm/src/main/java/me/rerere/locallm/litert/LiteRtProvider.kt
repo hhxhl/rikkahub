@@ -832,8 +832,8 @@ class LiteRtProvider(
         /** Per-tool allowance for chat-template framing that is not present in JSON. */
         private const val TOOL_OVERHEAD_BYTES = 48
 
-        // Only the known compact local declarations have been observed to fit the
-        // less conservative estimate. Keep custom/MCP and non-ASCII schemas at 2 B/token.
+        // Use a less conservative estimate for known compact local declarations.
+        // Keep other tool names and non-ASCII schemas at 2 B/token.
         private val COMPACT_TOOL_NAMES = setOf(
             "search_web", "scrape_web", "get_time_info", "eval_javascript",
             "ask_user", "chart_display", "calendar", "task",
@@ -841,14 +841,14 @@ class LiteRtProvider(
 
         /**
          * Convert declaration JSON into the shared 2 B/token accounting unit.
-         * For compact ASCII built-ins, estimate 2.5 JSON bytes/token (charge 4/5
+         * For compact ASCII built-ins, estimate 3 JSON bytes/token (charge 2/3
          * of the raw bytes, rounded up). Keep the 48-byte framing allowance intact.
          * This is a heuristic, not native tokenization or a capacity guarantee.
          */
         internal fun toolDeclarationBudgetBytes(name: String, json: String): Int {
             val raw = json.toByteArray(Charsets.UTF_8).size.toLong()
             val estimated = if (name in COMPACT_TOOL_NAMES && json.all { it.code <= 0x7F }) {
-                (raw * 4 + 4) / 5
+                (raw * 2 + 2) / 3
             } else {
                 raw
             }

@@ -146,13 +146,13 @@ class LiteRtToolDeclarationBudgetTest {
     }
 
     @Test
-    fun `compact ASCII built-in tools use a 2 point 5 byte estimate with unchanged framing`() {
+    fun `compact ASCII built-in tools use a 3 byte estimate with unchanged framing`() {
         val json = "a".repeat(100)
         for (name in listOf("search_web", "scrape_web", "get_time_info", "eval_javascript",
             "ask_user", "chart_display", "calendar", "task")) {
-            assertEquals(128, LiteRtProvider.toolDeclarationBudgetBytes(name, json))
+            assertEquals(115, LiteRtProvider.toolDeclarationBudgetBytes(name, json))
         }
-        assertEquals(53, LiteRtProvider.toolDeclarationBudgetBytes("task", "abcdef"))
+        assertEquals(52, LiteRtProvider.toolDeclarationBudgetBytes("task", "abcdef"))
         assertEquals(49, LiteRtProvider.toolDeclarationBudgetBytes("task", "a"))
     }
 
@@ -167,13 +167,13 @@ class LiteRtToolDeclarationBudgetTest {
     fun `tool estimate uses same accounting for selection history and output`() {
         val tools = LiteRtProvider.toolDeclarationBudgetBytes("calendar", "a".repeat(1000)) +
             LiteRtProvider.toolDeclarationBudgetBytes("task", "a".repeat(800))
-        assertEquals(1536, tools)
+        assertEquals(1297, tools)
         val system = 164
         val input = LiteRtProvider.promptByteBudget(4096, 25)
         val history = LiteRtProvider.historyByteBudget(4096, system, tools, 25)
         assertEquals(input, system + tools + history)
         assertTrue(tools <= LiteRtProvider.toolDeclarationByteBudget(4096, system, 25, 1024, 50))
-        assertEquals(3150, LiteRtProvider.outputTokenLimit(4096, system + tools, 4096))
+        assertEquals(3269, LiteRtProvider.outputTokenLimit(4096, system + tools, 4096))
     }
 
     @Test
