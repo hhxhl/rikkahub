@@ -16,9 +16,16 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.get
 import io.ktor.server.routing.routing
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.SocketException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration
@@ -33,7 +40,8 @@ data class OAuthCallback(
 /**
  * 临时 OAuth loopback 回调服务器。
  *
- * 服务器只绑定 IPv4 回环地址；首个授权会话打开时启动，最后一个会话关闭时停止。
+ * 服务器只绑定 IPv4/IPv6 回环地址，使用同一端口；不支持 IPv6 时回退到 IPv4。
+ * 首个授权会话打开时启动，最后一个会话关闭时停止。
  * 同一实例可以承载多个并发授权，并通过 state 将回调路由到对应会话。
  *
  * redirect URI 默认使用 localhost 而非 127.0.0.1：部分授权服务器前置的 WAF 会拦截请求体中
@@ -54,7 +62,7 @@ class OAuthLoopbackCallbackServer(
     private val lifecycleMutex = Mutex()
     private val callbacks = ConcurrentHashMap<String, CallbackRegistration>()
 
-    private var server: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>? = null
+    private val servers = mutableListOf<EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration>>()
     private var redirectUri: String? = null
 
     @Volatile
@@ -122,24 +130,54 @@ class OAuthLoopbackCallbackServer(
     private suspend fun ensureStarted(): String {
         redirectUri?.let { return it }
 
-        val newServer = embeddedServer(CIO, host = LOOPBACK_HOST, port = port) {
+        try {
+            // Let the first listener reserve an ephemeral port, then bind the second
+            // family to that same port. Both route to the same state registry.
+            val ipv6Available = withContext(Dispatchers.IO) { hasIpv6Loopback() }
+            val resolvedPort = startListener(IPV4_LOOPBACK, port)
+            if (ipv6Available) {
+                check(startListener(IPV6_LOOPBACK, resolvedPort) == resolvedPort)
+            }
+            return "http://$redirectHost:$resolvedPort$callbackPath".also {
+                redirectUri = it
+            }
+        } catch (e: Exception) {
+            stopListeners()
+            throw e
+        }
+    }
+
+    private suspend fun startListener(host: String, requestedPort: Int): Int {
+        val listener = embeddedServer(CIO, host = host, port = requestedPort) {
             routing {
                 get(callbackPath) {
                     handleCallback(call)
                 }
             }
         }
+        // Track before starting so failed or cancelled startup is cleaned up too.
+        servers.add(listener)
+        listener.startSuspend(wait = false)
+        return listener.engine.resolvedConnectors().single().port
+    }
+
+    private suspend fun stopListeners() = withContext(NonCancellable) {
         try {
-            newServer.startSuspend(wait = false)
-            val resolvedPort = newServer.engine.resolvedConnectors().single().port
-            return "http://$redirectHost:$resolvedPort$callbackPath".also {
-                server = newServer
-                redirectUri = it
+            for (listener in servers.asReversed()) {
+                runCatching { listener.stopSuspend(gracePeriodMillis = 0, timeoutMillis = 1_000) }
             }
-        } catch (e: Exception) {
-            runCatching { newServer.stop(gracePeriodMillis = 0, timeoutMillis = 1_000) }
-            throw e
+        } finally {
+            servers.clear()
         }
+    }
+
+    private fun hasIpv6Loopback(): Boolean = try {
+        ServerSocket().use {
+            it.bind(InetSocketAddress(InetAddress.getByName(IPV6_LOOPBACK), 0))
+        }
+        true
+    } catch (_: SocketException) {
+        false
     }
 
     private suspend fun handleCallback(call: ApplicationCall) {
@@ -212,8 +250,7 @@ class OAuthLoopbackCallbackServer(
 
     private suspend fun stopServerIfIdle() {
         if (callbacks.isEmpty()) {
-            server?.stopSuspend(gracePeriodMillis = 0, timeoutMillis = 1_000)
-            server = null
+            stopListeners()
             redirectUri = null
             localizedContext = null
         }
@@ -230,7 +267,8 @@ class OAuthLoopbackCallbackServer(
     }
 
     private companion object {
-        const val LOOPBACK_HOST = "127.0.0.1"
+        const val IPV4_LOOPBACK = "127.0.0.1"
+        const val IPV6_LOOPBACK = "::1"
     }
 
     private fun successHtml() = callbackPage(
