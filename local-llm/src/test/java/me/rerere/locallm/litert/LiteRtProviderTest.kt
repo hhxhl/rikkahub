@@ -146,6 +146,39 @@ class LiteRtToolDeclarationBudgetTest {
     }
 
     @Test
+    fun `tool budget share defaults to half and can be adjusted`() {
+        val input = LiteRtProvider.promptByteBudget(4096, 25)
+        val system = 164
+        assertEquals(5952, input)
+        assertEquals(2894, LiteRtProvider.toolDeclarationByteBudget(4096, system, 25, 1024))
+        for ((percent, expected) in listOf(10 to 578, 50 to 2894, 70 to 4051, 90 to 5209)) {
+            val tools = LiteRtProvider.toolDeclarationByteBudget(4096, system, 25, 1024, percent)
+            assertEquals(expected, tools)
+            val history = LiteRtProvider.historyByteBudget(4096, system, tools, 25)
+            assertEquals(input, system + tools + history)
+            assertTrue(history >= (input - system) / 10)
+        }
+        assertEquals(0, LiteRtProvider.toolDeclarationByteBudget(1024, system, 25, 1024, 90))
+        assertEquals(0, LiteRtProvider.toolDeclarationByteBudget(4096, input, 25, 1024, 90))
+    }
+
+    @Test
+    fun `unused tool allocation is available for dialogue`() {
+        val actualTools = 2272
+        assertEquals(3516, LiteRtProvider.historyByteBudget(4096, 164, actualTools, 25))
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `tool budget share above safe range is rejected`() {
+        LiteRtProvider.toolDeclarationByteBudget(4096, 164, toolBudgetPercent = 91)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun `tool budget share below safe range is rejected`() {
+        LiteRtProvider.toolDeclarationByteBudget(4096, 164, toolBudgetPercent = 9)
+    }
+
+    @Test
     fun `tool and history budgets stay within current Engine allocation`() {
         val budget = LiteRtProvider.promptByteBudget(8192)
         val system = 780

@@ -290,8 +290,9 @@ class LiteRtProvider(
         val systemBytes = combinedSystem.toByteArray(Charsets.UTF_8).size
         val reservePercent = runtimeSettings.responseReservePercent
         val toolThreshold = runtimeSettings.toolEnableThresholdTokens
+        val toolBudgetPercent = runtimeSettings.toolBudgetPercent
         val toolByteBudget = toolDeclarationByteBudget(
-            contextTokens, systemBytes, reservePercent, toolThreshold,
+            contextTokens, systemBytes, reservePercent, toolThreshold, toolBudgetPercent,
         )
         var toolBytesUsed = 0
         val droppedTools = mutableListOf<String>()
@@ -316,7 +317,7 @@ class LiteRtProvider(
                 TAG,
                 "declared ${nativeTools.size}/${params.tools.size} tool(s) natively, " +
                     "$toolBytesUsed/$toolByteBudget bytes " +
-                    "(context ${contextTokens}t, threshold ${toolThreshold}t)",
+                    "(context ${contextTokens}t, threshold ${toolThreshold}t, tool budget ${toolBudgetPercent}%)",
             )
         }
         // Never drop tools silently: an assistant with a large enabled set on a small model
@@ -841,7 +842,8 @@ class LiteRtProvider(
             return (available.toLong() * 2).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         }
 
-        /** Keep at least half of the remaining input bytes for actual dialogue.
+        /** Cap declarations at the configured share of remaining input bytes (default 50%).
+         *  Unused declaration budget remains available to dialogue; the maximum share is 90%.
          *  The user-configurable threshold defaults to 1280 to preserve the original
          *  protection for tiny models; 0 disables only that cutoff, not byte budgeting. */
         internal fun toolDeclarationByteBudget(
@@ -849,11 +851,13 @@ class LiteRtProvider(
             systemBytes: Int,
             responseReservePercent: Int = 25,
             toolEnableThresholdTokens: Int = 1280,
+            toolBudgetPercent: Int = 50,
         ): Int {
             require(toolEnableThresholdTokens in 0..32768)
+            require(toolBudgetPercent in 10..90)
             if (toolEnableThresholdTokens > 0 && contextTokens <= toolEnableThresholdTokens) return 0
             val remaining = (promptByteBudget(contextTokens, responseReservePercent) - systemBytes).coerceAtLeast(0)
-            return remaining / 2
+            return (remaining.toLong() * toolBudgetPercent / 100).toInt()
         }
 
         internal fun historyByteBudget(

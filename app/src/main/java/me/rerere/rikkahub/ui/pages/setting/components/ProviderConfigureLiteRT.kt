@@ -132,6 +132,7 @@ fun ProviderConfigureLiteRT(
     var tokenField by remember(runSettings) { mutableStateOf(runSettings?.maxNumTokensOverride?.toString().orEmpty()) }
     var systemMessageField by remember(runSettings) { mutableStateOf((runSettings?.systemMessageCharLimit ?: 500).toString()) }
     var reservePercentField by remember(runSettings) { mutableStateOf((runSettings?.responseReservePercent ?: 25).toString()) }
+    var toolBudgetPercentField by remember(runSettings) { mutableStateOf((runSettings?.toolBudgetPercent ?: 50).toString()) }
     var toolThresholdField by remember(runSettings) { mutableStateOf((runSettings?.toolEnableThresholdTokens ?: 1280).toString()) }
     var idleMinutesField by remember(runSettings) { mutableStateOf((runSettings?.idleTeardownMinutes ?: 5).toString()) }
     var url by remember { mutableStateOf("") }
@@ -241,7 +242,7 @@ fun ProviderConfigureLiteRT(
         ) {
             Text("模型运行设置", style = MaterialTheme.typography.titleMedium)
             Text(
-                "配置上下文、回复预留、系统消息及模型释放策略",
+                "配置上下文、回复预留、系统消息、工具预算及模型释放策略",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -270,6 +271,15 @@ fun ProviderConfigureLiteRT(
                 description = "从上下文中为本轮回复预留空间（至少 256 Token），不等于实际回复长度上限。",
                 value = reservePercentField,
                 onValueChange = { reservePercentField = it },
+                unit = "%",
+                enabled = !busy && runSettings != null,
+            )
+            HorizontalDivider()
+            LiteRtNumericSettingRow(
+                title = "工具预算比例",
+                description = "扣除回复预留、模板开销和实际系统消息后，剩余输入字节预算中工具声明可占用的最大比例（10–90%）；未用部分仍可用于对话历史。",
+                value = toolBudgetPercentField,
+                onValueChange = { toolBudgetPercentField = it },
                 unit = "%",
                 enabled = !busy && runSettings != null,
             )
@@ -306,6 +316,10 @@ fun ProviderConfigureLiteRT(
                         require(reservePercent != null && reservePercent in 10..75) {
                             "回复预留比例请输入 10–75%（至少预留 256 Token）"
                         }
+                        val toolBudgetPercent = toolBudgetPercentField.toIntOrNull()
+                        require(toolBudgetPercent != null && toolBudgetPercent in 10..90) {
+                            "工具预算比例请输入 10–90%"
+                        }
                         val toolThreshold = toolThresholdField.toIntOrNull()
                         require(toolThreshold != null && toolThreshold in 0..32768) {
                             "工具启用阈值请输入 0–32768 Token（0 为取消固定阈值）"
@@ -322,10 +336,11 @@ fun ProviderConfigureLiteRT(
                                 systemMessageCharLimit = systemLimit,
                                 responseReservePercent = reservePercent,
                                 toolEnableThresholdTokens = toolThreshold,
+                                toolBudgetPercent = toolBudgetPercent,
                                 idleTeardownMinutes = idleMinutes,
                             ),
                         )
-                        // EngineConfig contains the token limit. Reserve-ratio and tool-threshold
+                        // EngineConfig contains the token limit. Reserve-ratio, tool-budget and tool-threshold
                         // changes affect prompt/tool budgeting on the next request without reloading.
                         // System-message changes invalidate the Conversation key on the
                         // next request; retention updates are observed by the runtime.
