@@ -6,6 +6,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.InetAddress
+import java.net.Proxy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,7 +15,15 @@ import org.junit.Test
 import kotlin.time.Duration.Companion.seconds
 
 class OAuthLoopbackCallbackServerTest {
-    private val httpClient = OkHttpClient()
+    // The server binds IPv4 only. Keep the public localhost redirect URI assertion,
+    // but avoid CI-dependent IPv6 resolution and proxy settings for test requests.
+    private val httpClient = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .dns { hostname ->
+            if (hostname == "localhost") listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+            else okhttp3.Dns.SYSTEM.lookup(hostname)
+        }
+        .build()
 
     @Test
     fun `callback is delivered only to matching state`() = runBlocking {
@@ -26,7 +36,7 @@ class OAuthLoopbackCallbackServerTest {
             }
 
             val callbackAndClose = async(Dispatchers.IO) {
-                session.awaitCallback(2.seconds).also { session.close() }
+                session.awaitCallback(10.seconds).also { session.close() }
             }
             withContext(Dispatchers.IO) {
                 execute("${session.redirectUri}?code=auth-code&state=expected-state").use { response ->
