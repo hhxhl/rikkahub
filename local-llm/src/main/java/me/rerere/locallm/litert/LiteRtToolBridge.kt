@@ -49,7 +49,49 @@ internal fun localToolDescription(name: String, cloudDescription: String): Strin
         "Read a web page at the supplied URL to verify details or retrieve page content."
     "get_time_info" ->
         "Get the current device date, local time and timezone. Use for questions about now."
+    "calendar_query" ->
+        "Read only: list calendars or query events. ISO-8601 begin/end; default today."
+    "calendar_manage" ->
+        "Create event: title+start. ISO-8601 local; end optional. Update/delete: queried event_id; no recurring edits. Omit calendar_id for default or sole calendar."
+    "task_query" ->
+        "Read only: list lists or query tasks. ISO-8601 begin/end; no range includes undated."
+    "task_manage" ->
+        "Create task: title. Other actions: queried task_id. Omit list_id for default or sole list. ISO-8601 local; empty dates/reminder clear. Priority 0-9."
     else -> cloudDescription
+}
+
+/**
+ * Only compact the known calendar/task parameters. Preserve all schema constraints,
+ * unknown/new fields and the original tool schema used by other providers.
+ */
+internal fun localToolProperties(name: String, properties: JsonObject): JsonObject {
+    val known = when (name) {
+        "calendar_query" -> setOf("action", "calendar_id", "begin", "end", "range", "query", "limit")
+        "calendar_manage" -> setOf("action", "event_id", "calendar_id", "title", "description", "location", "start", "end", "all_day")
+        "task_query" -> setOf("action", "list_id", "task_id", "status", "query", "range", "begin", "end", "limit")
+        "task_manage" -> setOf("action", "task_id", "list_id", "title", "description", "start", "due", "all_day", "priority", "reminder")
+        else -> return properties
+    }
+    return buildJsonObject {
+        for ((key, value) in properties) {
+            if (key !in known || value !is JsonObject) {
+                put(key, value)
+                continue
+            }
+            put(key, buildJsonObject {
+                for ((attribute, definition) in value) {
+                    if (attribute != "description") put(attribute, definition)
+                }
+                // Keep a few non-obvious semantics that do not follow from the field name.
+                val hint = when (key) {
+                    "query" -> "Title keyword"
+                    "reminder" -> "Absolute time"
+                    else -> null
+                }
+                hint?.let { put("description", it) }
+            })
+        }
+    }
 }
 
 internal class LiteRtToolDeclaration(private val tool: RikkaTool) : OpenApiTool {
@@ -99,7 +141,7 @@ internal class LiteRtToolDeclaration(private val tool: RikkaTool) : OpenApiTool 
     private fun parametersSchema(): JsonObject = when (val schema = tool.parameters()) {
         is InputSchema.Obj -> buildJsonObject {
             put("type", "object")
-            put("properties", schema.properties)
+            put("properties", localToolProperties(tool.name, schema.properties))
             schema.required?.takeIf { it.isNotEmpty() }?.let { required ->
                 put("required", JsonArray(required.map { JsonPrimitive(it) }))
             }

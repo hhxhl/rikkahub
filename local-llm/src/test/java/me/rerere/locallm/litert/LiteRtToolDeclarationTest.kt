@@ -2,6 +2,8 @@ package me.rerere.locallm.litert
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -88,6 +90,97 @@ class LiteRtToolDeclarationTest {
             schema = InputSchema.Obj(properties = buildJsonObject {}, required = emptyList()),
         )
         assertTrue("required" !in describe(noRequired)["parameters"]!!.jsonObject)
+    }
+
+
+    private fun calendarTaskTool(
+        name: String,
+        fields: Map<String, String>,
+        enums: Map<String, List<String>>,
+    ): Tool {
+        val properties = buildJsonObject {
+            for ((key, type) in fields) {
+                put(key, buildJsonObject {
+                    put("type", type)
+                    put("description", "Full online description for parameter $key.")
+                    enums[key]?.let { put("enum", JsonArray(it.map { value -> JsonPrimitive(value) })) }
+                })
+            }
+        }
+        return tool(
+            name = name,
+            description = "Full online description for $name.",
+            schema = InputSchema.Obj(
+                properties = properties,
+                required = if (name.endsWith("_manage")) listOf("action") else emptyList(),
+            ),
+        )
+    }
+
+    private fun calendarTaskTools(): List<Tool> = listOf(
+        calendarTaskTool("calendar_query",
+            mapOf("action" to "string", "calendar_id" to "integer", "begin" to "string",
+                "end" to "string", "range" to "string", "query" to "string", "limit" to "integer"),
+            mapOf("action" to listOf("list", "query"), "range" to listOf("today", "week", "month"))),
+        calendarTaskTool("calendar_manage",
+            mapOf("action" to "string", "event_id" to "integer", "calendar_id" to "integer",
+                "title" to "string", "description" to "string", "location" to "string",
+                "start" to "string", "end" to "string", "all_day" to "boolean"),
+            mapOf("action" to listOf("create", "update", "delete"))),
+        calendarTaskTool("task_query",
+            mapOf("action" to "string", "list_id" to "integer", "task_id" to "integer",
+                "status" to "string", "query" to "string", "range" to "string",
+                "begin" to "string", "end" to "string", "limit" to "integer"),
+            mapOf("action" to listOf("list", "query"), "status" to listOf("all", "pending", "completed"),
+                "range" to listOf("today", "week", "month", "undated"))),
+        calendarTaskTool("task_manage",
+            mapOf("action" to "string", "task_id" to "integer", "list_id" to "integer",
+                "title" to "string", "description" to "string", "start" to "string",
+                "due" to "string", "all_day" to "boolean", "priority" to "integer", "reminder" to "string"),
+            mapOf("action" to listOf("create", "update", "delete", "complete", "reopen"))),
+    )
+
+    @Test
+    fun `calendar and task declarations preserve schema and original online descriptions`() {
+        for (t in calendarTaskTools()) {
+            val original = t.parameters() as InputSchema.Obj
+            val params = describe(t)["parameters"]!!.jsonObject
+            val compact = params["properties"]!!.jsonObject
+            assertEquals(original.properties.keys, compact.keys)
+            for ((key, value) in original.properties) {
+                assertEquals(
+                    value.jsonObject.filterKeys { it != "description" },
+                    compact[key]!!.jsonObject.filterKeys { it != "description" },
+                )
+                assertTrue(original.properties[key]!!.jsonObject["description"]!!.jsonPrimitive.content.startsWith("Full online"))
+            }
+            assertEquals(original.required.orEmpty(), params["required"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty())
+            assertTrue(t.description.startsWith("Full online"))
+            assertFalse(describe(t)["description"]!!.jsonPrimitive.content.startsWith("Full online"))
+        }
+    }
+
+    @Test
+    fun `all four calendar and task tools fit a typical 4096 token tool budget`() {
+        val bytes = calendarTaskTools().sumOf {
+            LiteRtToolDeclaration(it).declarationJson.toByteArray(Charsets.UTF_8).size + 48
+        }
+        val budget = LiteRtProvider.toolDeclarationByteBudget(4096, 500, 25, 1280)
+        assertTrue("Declarations use $bytes bytes; budget is $budget", bytes <= budget)
+    }
+
+    @Test
+    fun `unknown tools and future parameters retain original descriptions`() {
+        val properties = buildJsonObject {
+            put("future_field", buildJsonObject {
+                put("type", "string")
+                put("description", "Important new field semantics")
+            })
+        }
+        assertEquals(properties, localToolProperties("calendar_manage", properties))
+        val unrelated = tool()
+        assertEquals((unrelated.parameters() as InputSchema.Obj).properties,
+            describe(unrelated)["parameters"]!!.jsonObject["properties"])
     }
 
     @Test
