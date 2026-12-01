@@ -847,19 +847,17 @@ class LiteRtRuntime(
         temperature: Double = 1.0,
         /** Current user-ending history; initialMessages are used only for a new Conversation. */
         initialTurnHistory: List<Turn> = emptyList(),
+        warmToolResults: List<RuntimeToolResult> = emptyList(),
+        /** Optional provider cold preparation, invoked only if live KV cannot be used. */
+        prepareColdHistory: (() -> List<Turn>)? = null,
+        preferContextCompression: Boolean = false,
+        responseReservePercent: Int = 25,
     ): LoadOutcome = mutex.withLock {
         requireSafeEngineLocked()
         require(preferredAccel in setOf("CPU", "GPU", "NPU")) {
             "Unsupported LiteRT backend: $preferredAccel"
         }
         val accel = preferredAccel
-        // Only resolve historical media when a new Conversation is really needed.
-        val nativeHistory by lazy { nativeInitialHistory(initialTurnHistory, ::nativeUserMessage) }
-        val nativeInitialMessages by lazy { nativeHistory.orEmpty() }
-        val nativeInitialSignatures by lazy {
-            if (nativeHistory != null) initialTurnHistory.dropLast(1).map { it.signature } else emptyList()
-        }
-
         // Probe the file for speculative-decoding support BEFORE building the engine.
         val supportsSpeculativeDecoding = try {
             ModelInfo.from(modelPath).use { info ->
@@ -901,6 +899,44 @@ class LiteRtRuntime(
         )
 
         val current = loaded
+        val sameConversation = current != null && current.engineKey == desiredEngineKey &&
+            current.conversationKey == desiredConversationKey
+        // Read actual KV only for a verified append or exact pending TOOL continuation.
+        // Configuration changes, edited history, media and missing KV counts go cold.
+        val warmRemaining = if (prepareColdHistory != null && sameConversation && current != null) {
+            val addedTokens = reusableInputTokens(
+                current.processed, current.completedToolTurn, current.pendingToolBatch,
+                initialTurnHistory, warmToolResults,
+            )
+            if (addedTokens != null) {
+                val occupied = runCatching { current.conversation.getTokenCount() }.getOrNull()
+                remainingWarmTokens(maxNumTokens, occupied, addedTokens)?.also { remaining ->
+                    android.util.Log.i(
+                        "LiteRtRuntime",
+                        "prefill budget: mode=warm-check kv=${occupied}t new=${addedTokens}t " +
+                            "remaining=${remaining}t reserve=${LiteRtProvider.responseReserveTokens(maxNumTokens, responseReservePercent)}t",
+                    )
+                }
+            } else null
+        } else null
+        val reserve = LiteRtProvider.responseReserveTokens(maxNumTokens, responseReservePercent)
+        if (warmRemaining != null && warmRemaining < reserve && preferContextCompression &&
+            initialTurnHistory.count { it.role == ROLE_USER } > 1) {
+            android.util.Log.i("LiteRtRuntime", "Warm KV budget requests preflight compression")
+            throw LocalContextCompressionRequiredException()
+        }
+        val acceptedWarm = warmRemaining?.takeIf { it >= reserve }
+        // Cold preparation may request compression or reject an oversized latest input.
+        // Do it before changing the live Engine/Conversation, even on a same-key cold replay.
+        val selectedHistory = if (prepareColdHistory != null && acceptedWarm == null) {
+            prepareColdHistory()
+        } else initialTurnHistory
+        val nativeHistory by lazy { nativeInitialHistory(selectedHistory, ::nativeUserMessage) }
+        val nativeInitialMessages by lazy { nativeHistory.orEmpty() }
+        val nativeInitialSignatures by lazy {
+            if (nativeHistory != null) selectedHistory.dropLast(1).map { it.signature } else emptyList()
+        }
+
         if (current != null && current.engineKey == desiredEngineKey) {
             if (current.conversationKey == desiredConversationKey) {
                 // Full reuse — Engine AND Conversation kept. The KV cache (and therefore
@@ -912,6 +948,7 @@ class LiteRtRuntime(
                     visionFellBackToTextOnly = false,
                     fileSupportsSpeculativeDecoding = current.fileSupportsSpeculativeDecoding,
                     speculativeDecodingEngaged = current.speculativeDecodingEngaged,
+                    warmRemainingTokens = acceptedWarm,
                 )
             }
             // Engine kept, Conversation config changed — recreate just the Conversation.
@@ -1065,6 +1102,8 @@ class LiteRtRuntime(
         /** True iff the caller requested speculative decoding AND the file supports it
          *  AND the SDK's experimental flag was set during engine init. */
         val speculativeDecodingEngaged: Boolean,
+        /** Non-null only for a verified warm request with enough live KV headroom. */
+        val warmRemainingTokens: Int? = null,
     )
 
     /**
@@ -1277,6 +1316,8 @@ class LiteRtRuntime(
         maxOutputToken: Int? = null,
         preferContextCompression: Boolean = false,
         responseReservePercent: Int = 25,
+        forceCold: Boolean = false,
+        requireWarm: Boolean = false,
     ): Flow<StreamEvent> = channelFlow {
         // GPU-boost the inference. Three levers, in order of effectiveness:
         //   1. PerformanceHintManager (API 33+). Opens a hint session for this thread
@@ -1335,10 +1376,10 @@ class LiteRtRuntime(
             // Continue the SAME Conversation with a real TOOL-role message only when the
             // exact pending call ids, arguments and unchanged conversation prefix match.
             // Otherwise use the existing Cold recovery path (edits/retries/reloads).
-            val nativeToolResults = if (!hasMedia) {
+            val nativeToolResults = if (!forceCold && !hasMedia) {
                 matchNativeToolResults(instance.pendingToolBatch, history, toolResults)
             } else null
-            if (toolResults.isNotEmpty() && nativeToolResults == null) {
+            if (!forceCold && toolResults.isNotEmpty() && nativeToolResults == null) {
                 android.util.Log.w(
                     "LiteRtRuntime",
                     "streamTurns: native TOOL continuation unavailable: " +
@@ -1357,11 +1398,17 @@ class LiteRtRuntime(
                 turn.images.any { !it.url.startsWith("data:", ignoreCase = true) } ||
                     turn.audio.any { !it.url.startsWith("data:", ignoreCase = true) }
             }
-            val planned = planTurns(instance.processed, historySignatures, hasMedia || mutableMedia)
+            val planned = if (forceCold) TurnPlan.Cold else
+                planTurns(instance.processed, historySignatures, hasMedia || mutableMedia)
             // Only a newly appended USER can be submitted as a user message.
             val plan = if (planned is TurnPlan.Warm &&
                 history[planned.sendFromIndex].role != ROLE_USER
             ) TurnPlan.Cold else planned
+            // A warm-approved request has not passed full-history cold budgeting.
+            // Never replay it if the live plan unexpectedly changes after reservation.
+            if (requireWarm && nativeToolResults == null && plan !is TurnPlan.Warm) {
+                throw LocalContextBudgetException("Verified LiteRT KV prefix changed; retry this turn.")
+            }
 
             val inputText: String = if (nativeToolResults != null) {
                 android.util.Log.i(
@@ -1413,18 +1460,9 @@ class LiteRtRuntime(
             // The live KV count is an inexpensive snapshot, not a hypothetical prompt
             // tokenizer. Use it only for a verified warm append or native TOOL continuation.
             val warmRemaining = if (nativeToolResults != null || plan is TurnPlan.Warm) {
-                val inputBytes = if (nativeToolResults != null) {
-                    nativeToolResults.sumOf {
-                        it.name.toByteArray(Charsets.UTF_8).size.toLong() +
-                            it.output.toByteArray(Charsets.UTF_8).size + 48
-                    }
-                } else inputText.toByteArray(Charsets.UTF_8).size.toLong()
-                val inputTokens = LiteRtProvider.estimateTextTokens(inputBytes)
-                runCatching { conv.getTokenCount() }.getOrNull()?.takeIf { it >= 0 }?.let { occupied ->
-                    (instance.engineKey.maxNumTokens.toLong() - occupied - inputTokens -
-                        LiteRtProvider.TEMPLATE_OVERHEAD_TOKENS)
-                        .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
-                }
+                val inputTokens = incrementalInputTokens(inputText, nativeToolResults)
+                val occupied = runCatching { conv.getTokenCount() }.getOrNull()
+                remainingWarmTokens(instance.engineKey.maxNumTokens, occupied, inputTokens)
             } else null
             val reserve = LiteRtProvider.responseReserveTokens(instance.engineKey.maxNumTokens, responseReservePercent)
             if (warmRemaining != null && warmRemaining < reserve && preferContextCompression &&
@@ -1432,8 +1470,11 @@ class LiteRtRuntime(
                 android.util.Log.i("LiteRtRuntime", "Warm KV budget requests preflight compression")
                 throw LocalContextCompressionRequiredException()
             }
-            // A heuristic must not force a nonsensical one-token reply when the SDK may
-            // still have sufficient space. Keep its native overflow protection authoritative.
+            if (requireWarm && (warmRemaining == null || warmRemaining < reserve)) {
+                throw LocalContextBudgetException("Verified LiteRT KV headroom is no longer available; retry this turn.")
+            }
+            // The warm output cap is based on live KV plus only the new input estimate.
+            // Keep the SDK's native overflow protection authoritative.
             val effectiveOutputLimit = if (maxOutputToken != null && warmRemaining != null && warmRemaining > 0)
                 minOf(maxOutputToken, warmRemaining) else maxOutputToken
             // The other place a broken GPU delegate faults: it can survive engine init and
@@ -1734,6 +1775,45 @@ class LiteRtRuntime(
         ): List<Message>? {
             if (history.lastOrNull()?.role != ROLE_USER) return null
             return nativeReplayHistory(history.dropLast(1), userMessage)
+        }
+
+        /** Shared incremental estimate: do not charge historical messages again. */
+        internal fun incrementalInputTokens(text: String, results: List<RuntimeToolResult>? = null): Int {
+            val bytes = if (results != null) results.sumOf {
+                it.name.toByteArray(Charsets.UTF_8).size.toLong() +
+                    it.output.toByteArray(Charsets.UTF_8).size + 48
+            } else text.toByteArray(Charsets.UTF_8).size.toLong()
+            return LiteRtProvider.estimateTextTokens(bytes)
+        }
+
+        internal fun remainingWarmTokens(contextTokens: Int, occupied: Int?, inputTokens: Int): Int? {
+            if (occupied == null || occupied <= 0) return null
+            return (contextTokens.toLong() - occupied - inputTokens - LiteRtProvider.TEMPLATE_OVERHEAD_TOKENS)
+                .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+        }
+
+        /** Read-only counterpart of streamTurns' exact prefix and tool-batch checks. */
+        internal fun reusableInputTokens(
+            processed: List<String>,
+            completed: CompletedNativeToolTurn?,
+            pending: PendingToolBatch?,
+            history: List<Turn>,
+            supplied: List<RuntimeToolResult>,
+        ): Int? {
+            val last = history.lastOrNull() ?: return null
+            if (last.images.isNotEmpty() || last.audio.isNotEmpty()) return null
+            // Be conservative with mutable historical attachment URIs.
+            if (history.any { turn ->
+                    turn.images.any { !it.url.startsWith("data:", ignoreCase = true) } ||
+                        turn.audio.any { !it.url.startsWith("data:", ignoreCase = true) }
+                }) return null
+            val matched = matchNativeToolResults(pending, history, supplied)
+            if (matched != null) return incrementalInputTokens("", matched)
+            if (supplied.isNotEmpty() || last.role != ROLE_USER) return null
+            val prefix = reconciledToolTurnSignatures(completed, history) ?: processed
+            return if (planTurns(prefix, history.map { it.signature }, false) is TurnPlan.Warm) {
+                incrementalInputTokens(last.rawText)
+            } else null
         }
 
         internal fun shouldRecreateForCold(pristineConversation: Boolean): Boolean =

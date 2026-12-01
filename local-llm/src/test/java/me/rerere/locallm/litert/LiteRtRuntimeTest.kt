@@ -59,6 +59,43 @@ class LiteRtRuntimeTest {
         }.isFailure)
     }
 
+    @Test
+    fun `warm budgeting uses live KV and only the appended input`() {
+        val history = listOf(Turn(ROLE_USER, "a".repeat(8000)), Turn(ROLE_ASSISTANT, "reply"),
+            Turn(ROLE_USER, "你好"))
+        val added = LiteRtRuntime.reusableInputTokens(history.dropLast(1).map { it.signature },
+            null, null, history, emptyList())
+        assertEquals(3, added)
+        assertEquals(3497, LiteRtRuntime.remainingWarmTokens(4096, 500, added!!))
+        assertEquals(null, LiteRtRuntime.remainingWarmTokens(4096, 0, added))
+        assertEquals(null, LiteRtRuntime.remainingWarmTokens(4096, null, added))
+        assertTrue(LiteRtRuntime.remainingWarmTokens(4096, 3900, added)!! < 1024)
+    }
+
+    @Test
+    fun `changed or unverified history cannot bypass cold budgeting`() {
+        val history = listOf(Turn(ROLE_USER, "old"), Turn(ROLE_ASSISTANT, "reply"), Turn(ROLE_USER, "new"))
+        val changed = listOf(Turn(ROLE_USER, "edited"), history[1], history[2])
+        val prefix = history.dropLast(1).map { it.signature }
+        assertEquals(null, LiteRtRuntime.reusableInputTokens(prefix, null, null, changed, emptyList()))
+        assertEquals(null, LiteRtRuntime.reusableInputTokens(emptyList(), null, null, history, emptyList()))
+        assertEquals(null, LiteRtRuntime.reusableInputTokens(prefix, null, null,
+            history.dropLast(1) + history.last().copy(images = listOf(me.rerere.ai.ui.UIMessagePart.Image("file:///a.png"))),
+            emptyList()))
+    }
+
+    @Test
+    fun `exact native tool continuation budgets only its matched results`() {
+        val user = Turn(ROLE_USER, "search")
+        val assistant = Turn(ROLE_ASSISTANT, "tool result")
+        val result = RuntimeToolResult("id", "search_web", "{}", "你好")
+        val pending = PendingToolBatch(listOf(user.signature), listOf(RuntimeToolCall("id", "search_web", "{}")))
+        assertEquals(LiteRtRuntime.incrementalInputTokens("", listOf(result)),
+            LiteRtRuntime.reusableInputTokens(emptyList(), null, pending, listOf(user, assistant), listOf(result)))
+        assertEquals(null, LiteRtRuntime.reusableInputTokens(emptyList(), null, pending,
+            listOf(user, assistant), listOf(result.copy(id = "other"))))
+    }
+
     // ---- planTurns -----------------------------------------------------------------
 
     private val u1 = turnSignature(ROLE_USER, "hello")

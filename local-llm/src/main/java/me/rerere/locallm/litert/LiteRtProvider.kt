@@ -341,60 +341,20 @@ class LiteRtProvider(
             )
         }
 
-        // ---- Conversation history → turn list + cold-path blob ----
-        //
-        // We hand the runtime BOTH:
-        //   - `turns`: the full (trimmed) turn list, each carrying a content signature. The
-        //     runtime uses these to decide whether its warm Conversation's KV cache already
-        //     holds a prefix of this history — if so it sends ONLY the new turn and reuses
-        //     the cache (Gallery's behaviour), instead of re-prefilling the whole history.
-        //   - `coldBlob`: a compatibility fallback for non-user-ending agent/tool turns.
-        //     Ordinary cold USER turns restore prior roles via SDK `initialMessages`.
-        //
-        // TOOL-role messages are dropped here: their content is already represented inline
-        // in the immediately-preceding ASSISTANT message's Tool part output.
-        //
-        // Trimming: adapt to the configured Engine context, actual tool declarations,
-        // system tokens and reserved response capacity. Drop whole older USER-led segments;
-        // never leave an orphan ASSISTANT reply at the start or truncate the latest input.
+        // Build the full turn signatures before any cold-path history budgeting.
+        // Only the Runtime can verify that this exact history and configuration reuse KV.
+        // TOOL-role messages are already represented inline in the assistant Tool parts.
         var trimmed = messages.filter {
             it.role != MessageRole.SYSTEM && it.role != MessageRole.TOOL
         }
         val untrimmedTurnCount = trimmed.size
         val historyBudget = historyTokenBudget(contextTokens, systemTokens, toolTokensUsed, reservePercent)
-        var coldBlob = renderColdBlob(trimmed, historyBudget)
-        while (estimateTextTokens(coldBlob.toByteArray(Charsets.UTF_8).size.toLong()) > historyBudget && trimmed.size > 1) {
-            // Keep the existing summary; dropping it would forget all earlier turns.
-            val checkpoint = trimmed.firstOrNull()?.takeIf { it.isContextCheckpoint }
-            val tail = if (checkpoint == null) trimmed else trimmed.drop(1)
-            val next = trimOldestConversationSegment(tail) { it.role == MessageRole.USER }
-            if (next.size == tail.size) break
-            trimmed = if (checkpoint == null) next else listOf(checkpoint) + next
-            coldBlob = renderColdBlob(trimmed, historyBudget)
-        }
-        if (trimmed.size != untrimmedTurnCount) {
-            if (params.preferContextCompression) {
-                Log.i(TAG, "history requires compression before LiteRT generation")
-                throw LocalContextCompressionRequiredException()
-            }
-            Log.i(TAG, "history trimmed: $untrimmedTurnCount -> ${trimmed.size} turns; " +
-                "dropped=${untrimmedTurnCount - trimmed.size}")
-        }
-        val historyBytes = coldBlob.toByteArray(Charsets.UTF_8).size
-        val historyTokens = estimateTextTokens(historyBytes.toLong())
-        if (historyTokens > historyBudget) {
-            throw LocalContextBudgetException(
-                "Latest message or retained summary exceeds the safe local context budget ($historyTokens > " +
-                    "$historyBudget estimated tokens for ${contextTokens} tokens). " +
-                    "Shorten the message, reduce enabled tools, or use a larger context model."
-            )
-        }
-        val turns = trimmed.map { it.toTurn(historyBudget, config) }
+        var turns = trimmed.map { it.toTurn(historyBudget, config) }
         // The final ASSISTANT message contains the host's executed tool parts.
         // Preserve call ids and arguments for exact matching against SDK tool calls.
         // Earlier tool parts in the same assistant turn are harmless: the runtime only
         // selects ids from the currently pending batch.
-        val toolResults = trimmed.lastOrNull()
+        fun collectToolResults(): List<RuntimeToolResult> = trimmed.lastOrNull()
             ?.takeIf { it.role == MessageRole.ASSISTANT }
             ?.parts?.filterIsInstance<UIMessagePart.Tool>()
             ?.filter { it.isExecuted }
@@ -409,17 +369,58 @@ class LiteRtProvider(
                 )
             }.orEmpty()
 
-        // Keep actual UTF-8 sizes separate from estimated token costs.
-        // LiteRT-LM does not expose an exact preflight token counter through this API.
-        val prefillTokens = systemTokens + toolTokensUsed + historyTokens
-        Log.i(
-            TAG,
-            "prefill budget: system=${systemTokens}t tools=${toolTokensUsed}t " +
-                "history=${historyTokens}t total=${prefillTokens}t " +
-                "(system bytes=${systemBytes}B, tool json=${toolJsonBytesUsed}B, history bytes=${historyBytes}B, " +
-                    "input token cap=${promptTokenBudget(contextTokens, reservePercent)}t, " +
-                    "reserve=${reservePercent}%, engine=${contextTokens}t; estimated)",
-        )
+        var toolResults = collectToolResults()
+        var coldBlob = ""
+        var prefillTokens = 0
+
+        // Called by ensureLoaded under its mutex, BEFORE installing any cold history in
+        // the SDK. Warm requests never render or budget the entire conversation again.
+        fun prepareColdHistory(): List<Turn> {
+            coldBlob = renderColdBlob(trimmed, historyBudget)
+            while (estimateTextTokens(coldBlob.toByteArray(Charsets.UTF_8).size.toLong()) > historyBudget && trimmed.size > 1) {
+                // Keep the existing summary; dropping it would forget all earlier turns.
+                val checkpoint = trimmed.firstOrNull()?.takeIf { it.isContextCheckpoint }
+                val tail = if (checkpoint == null) trimmed else trimmed.drop(1)
+                val next = trimOldestConversationSegment(tail) { it.role == MessageRole.USER }
+                if (next.size == tail.size) break
+                trimmed = if (checkpoint == null) next else listOf(checkpoint) + next
+                coldBlob = renderColdBlob(trimmed, historyBudget)
+            }
+            if (trimmed.size != untrimmedTurnCount) {
+                if (params.preferContextCompression) {
+                    Log.i(TAG, "history requires compression before LiteRT generation")
+                    throw LocalContextCompressionRequiredException()
+                }
+                Log.i(TAG, "history trimmed: $untrimmedTurnCount -> ${trimmed.size} turns; " +
+                    "dropped=${untrimmedTurnCount - trimmed.size}")
+            }
+            val historyBytes = coldBlob.toByteArray(Charsets.UTF_8).size
+            val historyTokens = estimateTextTokens(historyBytes.toLong())
+            if (historyTokens > historyBudget) {
+                throw LocalContextBudgetException(
+                    "Latest message or retained summary exceeds the safe local context budget ($historyTokens > " +
+                        "$historyBudget estimated tokens for ${contextTokens} tokens). " +
+                        "Shorten the message, reduce enabled tools, or use a larger context model."
+                )
+            }
+            if (trimmed.size != untrimmedTurnCount) {
+                turns = trimmed.map { it.toTurn(historyBudget, config) }
+                toolResults = collectToolResults()
+            }
+            // Keep actual UTF-8 sizes separate from estimated token costs.
+            // LiteRT-LM does not expose an exact preflight token counter through this API.
+            prefillTokens = systemTokens + toolTokensUsed + historyTokens
+            Log.i(
+                TAG,
+                "prefill budget: mode=cold system=${systemTokens}t tools=${toolTokensUsed}t " +
+                    "history=${historyTokens}t total=${prefillTokens}t " +
+                    "(system bytes=${systemBytes}B, tool json=${toolJsonBytesUsed}B, history bytes=${historyBytes}B, " +
+                        "input token cap=${promptTokenBudget(contextTokens, reservePercent)}t, " +
+                        "reserve=${reservePercent}%, engine=${contextTokens}t; estimated)",
+            )
+
+            return turns
+        }
 
         // Match Box: use the model's explicit vision configuration. A failed init is
         // reported instead of silently changing the model's capabilities.
@@ -468,6 +469,10 @@ class LiteRtProvider(
                 topP = params.topP?.toDouble() ?: config.topP,
                 temperature = params.temperature?.toDouble() ?: config.temperature,
                 initialTurnHistory = turns,
+                warmToolResults = toolResults,
+                prepareColdHistory = ::prepareColdHistory,
+                preferContextCompression = params.preferContextCompression,
+                responseReservePercent = reservePercent,
             )
         } catch (corrupt: LiteRtModelCorruptException) {
             handleCorruptModel(corrupt)
@@ -558,7 +563,11 @@ class LiteRtProvider(
                     toolResults = toolResults,
                     images = turnImages,
                     audioClips = turnAudio,
-                    maxOutputToken = outputTokenLimit(effectiveMaxNumTokens, prefillTokens, params.maxTokens),
+                    maxOutputToken = if (outcome.warmRemainingTokens != null) {
+                        params.maxTokens?.takeIf { it > 0 }
+                    } else outputTokenLimit(effectiveMaxNumTokens, prefillTokens, params.maxTokens),
+                    forceCold = outcome.warmRemainingTokens == null,
+                    requireWarm = outcome.warmRemainingTokens != null,
                     preferContextCompression = params.preferContextCompression,
                     responseReservePercent = reservePercent,
                 ).collect { event ->
