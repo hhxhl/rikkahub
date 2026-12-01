@@ -123,7 +123,7 @@ internal fun buildTaskQueryTool(context: Context): Tool = Tool(
 internal fun buildTaskManageTool(context: Context): Tool = Tool(
     name = "task_manage",
     description = "Create, update, delete, complete or reopen an Etar task. " +
-        "Create requires list_id and title, obtained by listing task lists. Other actions require task_id from task_query. " +
+        "Create requires title. Optional list_id selects a writable list; otherwise use Etar's default or sole writable list. If multiple lists and no default, ask the user to choose before retrying with list_id. Other actions require task_id from task_query. " +
         "Update only supplied fields. Completing recurring tasks follows Etar recurrence rules. " +
         "Times use ISO-8601 in device timezone unless offset supplied. Empty start/due/reminder clears that field.",
     needsApproval = { true },
@@ -132,7 +132,7 @@ internal fun buildTaskManageTool(context: Context): Tool = Tool(
             properties = buildJsonObject {
                 put("action", choices("create", "update", "delete", "complete", "reopen"))
                 put("task_id", field("integer", "Existing task ID."))
-                put("list_id", field("integer", "Writable list ID for create."))
+                put("list_id", field("integer", "Optional writable list ID for create; omit for Etar default or sole writable list."))
                 put("title", field("string", "Task title."))
                 put("description", field("string", "Task notes."))
                 put("start", field("string", "Start date/time; empty clears."))
@@ -204,6 +204,7 @@ private fun queryTasks(context: Context, params: JsonObject): List<UIMessagePart
     } else 20
     val resolver = context.contentResolver
     if (action == "list") {
+        val preferred = readEtarDefaultTarget(context, "tasklist")
         val cursor = resolver.query(listsUri, listColumns, null, null, null)
             ?: return errorResult("NO_PROVIDER", "Etar task lists are unavailable.")
         var count = 0
@@ -219,6 +220,7 @@ private fun queryTasks(context: Context, params: JsonObject): List<UIMessagePart
                         put("account", it.getString(2) ?: "")
                         put("account_type", it.getString(3) ?: "")
                         put("writable", it.getInt(4) == 1)
+                        put("is_default", it.getLong(0) == preferred)
                     })
                 }
             }
@@ -294,7 +296,20 @@ private fun manageTask(context: Context, params: JsonObject): List<UIMessagePart
     val uri = id?.let { ContentUris.withAppendedId(tasksUri, it) } ?: tasksUri
     val values = ContentValues()
     if (create) {
-        values.put("list_id", params.positiveId("list_id"))
+        val target = if (params.containsKey("list_id")) params.positiveId("list_id") else {
+            val cursor = resolver.query(listsUri, arrayOf("_id", "writable"), null, null, null)
+                ?: return errorResult("NO_PROVIDER", "Etar task lists are unavailable.")
+            val candidates = buildList {
+                cursor.use { while (it.moveToNext()) if (it.getInt(1) == 1) add(it.getLong(0)) }
+            }
+            resolveDefaultTarget(candidates, readEtarDefaultTarget(context, "tasklist"))
+                ?: return if (candidates.isEmpty()) {
+                    errorResult("NO_LIST", "No writable task list. Add one in Etar settings.")
+                } else {
+                    errorResult("CHOOSE_LIST", "No default task list is set. List task lists using task_query (action=list), ask the user to choose, then retry with list_id.")
+                }
+        }
+        values.put("list_id", target)
         require(params.containsKey("title")) { "title is required." }
     }
     if (create || action == "update") {
@@ -342,6 +357,7 @@ private fun manageTask(context: Context, params: JsonObject): List<UIMessagePart
     }
     return output(buildJsonObject {
         put("success", true); put("action", action ?: ""); put("task_id", resultId)
+        if (create) put("list_id", values.getAsLong("list_id"))
         if (action == "complete") put("note", "Recurring tasks may advance to their next occurrence. Query to confirm current status.")
     })
 }

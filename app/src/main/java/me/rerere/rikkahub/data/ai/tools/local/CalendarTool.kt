@@ -245,7 +245,7 @@ internal fun buildCalendarQueryTool(context: Context): Tool = Tool(
 internal fun buildCalendarManageTool(context: Context): Tool = Tool(
     name = "calendar_manage",
     description = """
-        Create, update or delete a non-recurring device calendar event. Create requires title and start; end defaults to one hour (one day for all-day events). Optional calendar_id selects the destination. Update/delete require an event_id from calendar_query; update only supplied fields. Query the event first. Recurring events and exceptions cannot be updated or deleted by this tool.
+        Create, update or delete a non-recurring device calendar event. Create requires title and start; end defaults to one hour (one day for all-day events). Optional calendar_id selects the destination; otherwise use the Etar default or the only writable visible calendar. If multiple candidates and no default, ask the user before retrying with an explicit ID. Update/delete require an event_id from calendar_query; update only supplied fields. Query the event first. Recurring events and exceptions cannot be updated or deleted by this tool.
         The device timezone is '${ZoneId.systemDefault()}' (UTC offset ${OffsetDateTime.now().offset});
         times without an explicit offset are interpreted in this timezone.
         Requires the 'Calendar' permission; if it is not granted, an error is returned and the
@@ -257,7 +257,7 @@ internal fun buildCalendarManageTool(context: Context): Tool = Tool(
             properties = buildJsonObject {
                 put("action", calendarActionSchema("create", "update", "delete"))
                 put("event_id", calendarField("integer", "Existing event ID for update/delete."))
-                put("calendar_id", calendarField("integer", "Writable calendar ID for create; omit to use default. Not supported for update/delete."))
+                put("calendar_id", calendarField("integer", "Writable calendar ID for create; omit for Etar default or sole writable visible calendar. Not supported for update/delete."))
                 put("title", buildJsonObject {
                     put("type", "string")
                     put("description", "Event title.")
@@ -383,13 +383,14 @@ internal fun buildCalendarManageTool(context: Context): Tool = Tool(
         if (params.containsKey("calendar_id") && (requestedCalendar == null || requestedCalendar <= 0 || !isWritableCalendar(context, requestedCalendar))) {
             return@Tool calendarError("INVALID_CALENDAR", "Choose a writable calendar ID from calendar_query (action=list).")
         }
-        val calendarId = requestedCalendar ?: getDefaultCalendarId(context)
-        if (calendarId == null) {
-            val payload = buildJsonObject {
-                put("error", "NO_CALENDAR")
-                put("message", "No calendar account found on this device. Please add a calendar account first.")
+        val calendarId = requestedCalendar ?: run {
+            val candidates = writableVisibleCalendarIds(context)
+            val preferred = readEtarDefaultTarget(context, "calendar")
+            resolveDefaultTarget(candidates, preferred) ?: return@Tool if (candidates.isEmpty()) {
+                calendarError("NO_CALENDAR", "No writable visible calendar. Add or enable one in calendar settings.")
+            } else {
+                calendarError("CHOOSE_CALENDAR", "No default calendar is set. List calendars using calendar_query (action=list), ask the user to choose, then retry with calendar_id.")
             }
-            return@Tool listOf(UIMessagePart.Text(payload.toString()))
         }
 
         val values = ContentValues().apply {
@@ -436,30 +437,17 @@ private fun hasCalendarWritePermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_CALENDAR) == PackageManager.PERMISSION_GRANTED
 
-private fun getDefaultCalendarId(context: Context): Long? {
-    val projection = arrayOf(CalendarContract.Calendars._ID)
-    val writableSelection =
-        "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ? AND ${CalendarContract.Calendars.SYNC_EVENTS} = 1"
-    val writableArgs = arrayOf(CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR.toString())
-    context.contentResolver.query(
-        CalendarContract.Calendars.CONTENT_URI,
-        projection,
-        "$writableSelection AND ${CalendarContract.Calendars.IS_PRIMARY} = 1",
-        writableArgs,
-        null
-    )?.use { cursor ->
-        if (cursor.moveToFirst()) return cursor.getLong(0)
+private fun writableVisibleCalendarIds(context: Context): List<Long> {
+    val selection = "${CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL} >= ? AND ${CalendarContract.Calendars.VISIBLE} = 1"
+    return buildList {
+        context.contentResolver.query(
+            CalendarContract.Calendars.CONTENT_URI,
+            arrayOf(CalendarContract.Calendars._ID),
+            selection,
+            arrayOf(CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR.toString()),
+            null
+        )?.use { cursor -> while (cursor.moveToNext()) add(cursor.getLong(0)) }
     }
-    context.contentResolver.query(
-        CalendarContract.Calendars.CONTENT_URI,
-        projection,
-        writableSelection,
-        writableArgs,
-        "${CalendarContract.Calendars.VISIBLE} DESC"
-    )?.use { cursor ->
-        if (cursor.moveToFirst()) return cursor.getLong(0)
-    }
-    return null
 }
 
 internal fun parseCalendarTime(raw: String, zone: ZoneId): ZonedDateTime {
@@ -504,6 +492,7 @@ private fun listDeviceCalendars(context: Context): List<UIMessagePart> {
         CalendarContract.Calendars.SYNC_EVENTS,
         CalendarContract.Calendars.IS_PRIMARY,
     )
+    val preferred = readEtarDefaultTarget(context, "calendar")
     val calendars = buildJsonArray {
         context.contentResolver.query(c, projection, null, null, null)?.use { cursor ->
             while (cursor.moveToNext()) {
@@ -516,6 +505,7 @@ private fun listDeviceCalendars(context: Context): List<UIMessagePart> {
                     put("visible", cursor.getInt(5) == 1)
                     put("sync_events", cursor.getInt(6) == 1)
                     put("primary", cursor.getInt(7) == 1)
+                    put("is_default", cursor.getLong(0) == preferred)
                 })
             }
         }

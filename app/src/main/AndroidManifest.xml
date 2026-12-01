@@ -33,6 +33,7 @@
 
   <queries>
     <provider android:authorities="ws.xsoh.etar.tasks" />
+    <provider android:authorities="ws.xsoh.etar.defaults" />
     <intent>
       <action android:name="android.intent.action.TTS_SERVICE" />
     </intent>
