@@ -282,9 +282,10 @@ class LiteRtProvider(
         // No system-prompt tool catalogue is needed, and none is added: a duplicate
         // listing would only compete with the template's own rendering for context.
         //
-        // Declarations are budgeted in UTF-8 bytes against the actual Engine allocation,
-        // leaving room for dialogue, a response, and the template. A tool that cannot fit
-        // is skipped intact rather than truncating its JSON schema.
+        // Declarations are charged in budget-equivalent bytes against the actual Engine
+        // allocation. Compact ASCII built-in schemas use a tool-specific estimate;
+        // other schemas and dialogue retain the conservative UTF-8 byte estimate.
+        // A tool that cannot fit is skipped intact rather than truncating its JSON schema.
         val contextTokens = effectiveMaxNumTokens
         val combinedSystem = trimmedSystemTexts.trim()
         val systemBytes = combinedSystem.toByteArray(Charsets.UTF_8).size
@@ -294,19 +295,26 @@ class LiteRtProvider(
         val toolByteBudget = toolDeclarationByteBudget(
             contextTokens, systemBytes, reservePercent, toolThreshold, toolBudgetPercent,
         )
-        var toolBytesUsed = 0
+        var toolBudgetBytesUsed = 0
+        var toolJsonBytesUsed = 0
         val droppedTools = mutableListOf<String>()
         val toolCapable = ModelAbility.TOOL in params.model.abilities ||
             LiteRtModelMetadata.canDeclareTools(params.model.modelId, LiteRtModelMetadata.inspect(java.io.File(modelPath))?.tools)
         if (!toolCapable) droppedTools += params.tools.map { it.name }
         val declarations = (if (toolCapable) params.tools else emptyList()).mapNotNull { tool ->
             val declaration = LiteRtToolDeclaration(tool)
-            val cost = declaration.declarationJson.toByteArray(Charsets.UTF_8).size + TOOL_OVERHEAD_BYTES
-            if (toolBytesUsed + cost > toolByteBudget) {
+            val json = declaration.declarationJson
+            val jsonBytes = json.toByteArray(Charsets.UTF_8).size
+            val cost = toolDeclarationBudgetBytes(tool.name, json)
+            val fits = cost <= toolByteBudget - toolBudgetBytesUsed
+            Log.i(TAG, "tool declaration: ${tool.name} json=${jsonBytes}B budget=${cost}B " +
+                "estimatedTokens=${(cost.toLong() + 1) / 2} status=${if (fits) "loaded" else "skipped"}")
+            if (!fits) {
                 droppedTools += tool.name
                 null
             } else {
-                toolBytesUsed += cost
+                toolBudgetBytesUsed += cost
+                toolJsonBytesUsed += jsonBytes
                 declaration
             }
         }
@@ -316,8 +324,9 @@ class LiteRtProvider(
             Log.i(
                 TAG,
                 "declared ${nativeTools.size}/${params.tools.size} tool(s) natively, " +
-                    "$toolBytesUsed/$toolByteBudget bytes " +
-                    "(context ${contextTokens}t, threshold ${toolThreshold}t, tool budget ${toolBudgetPercent}%)",
+                    "$toolBudgetBytesUsed/$toolByteBudget budget bytes " +
+                    "(json=${toolJsonBytesUsed}B, overhead=${nativeTools.size * TOOL_OVERHEAD_BYTES}B, " +
+                    "context ${contextTokens}t, threshold ${toolThreshold}t, tool budget ${toolBudgetPercent}%)",
             )
         }
         // Never drop tools silently: an assistant with a large enabled set on a small model
@@ -351,7 +360,7 @@ class LiteRtProvider(
             it.role != MessageRole.SYSTEM && it.role != MessageRole.TOOL
         }
         val untrimmedTurnCount = trimmed.size
-        val historyBudget = historyByteBudget(contextTokens, systemBytes, toolBytesUsed, reservePercent)
+        val historyBudget = historyByteBudget(contextTokens, systemBytes, toolBudgetBytesUsed, reservePercent)
         var coldBlob = renderColdBlob(trimmed, historyBudget)
         while (coldBlob.toByteArray(Charsets.UTF_8).size > historyBudget && trimmed.size > 1) {
             // Keep the existing summary; dropping it would forget all earlier turns.
@@ -398,14 +407,16 @@ class LiteRtProvider(
                 )
             }.orEmpty()
 
-        // Log actual prompt byte usage. The heuristic budget is intentionally conservative:
-        // LiteRT-LM does not expose an exact prompt-token counter through this API.
-        val prefillBytes = systemBytes + toolBytesUsed + historyBytes
+        // Budget bytes use the 2 B/token accounting unit; tool JSON may be charged
+        // at a discounted rate. Keep raw JSON size separate from the estimated cost.
+        // LiteRT-LM does not expose an exact preflight token counter through this API.
+        val prefillBytes = systemBytes + toolBudgetBytesUsed + historyBytes
         Log.i(
             TAG,
-            "prefill budget: system=${systemBytes}B tools=${toolBytesUsed}B " +
+            "prefill budget: system=${systemBytes}B tools=${toolBudgetBytesUsed}B " +
                 "history=${historyBytes}B total=${prefillBytes}B " +
-                "(input byte cap=${promptByteBudget(contextTokens, reservePercent)}B, " +
+                "(tool json=${toolJsonBytesUsed}B, estimated input=${(prefillBytes.toLong() + 1) / 2}t, " +
+                    "input byte cap=${promptByteBudget(contextTokens, reservePercent)}B, " +
                     "reserve=${reservePercent}%, engine=${contextTokens}t)",
         )
 
@@ -821,9 +832,33 @@ class LiteRtProvider(
         /** Per-tool allowance for chat-template framing that is not present in JSON. */
         private const val TOOL_OVERHEAD_BYTES = 48
 
+        // Only the known compact local declarations have been observed to fit the
+        // less conservative estimate. Keep custom/MCP and non-ASCII schemas at 2 B/token.
+        private val COMPACT_TOOL_NAMES = setOf(
+            "search_web", "scrape_web", "get_time_info", "eval_javascript",
+            "ask_user", "chart_display", "calendar", "task",
+        )
+
+        /**
+         * Convert declaration JSON into the shared 2 B/token accounting unit.
+         * For compact ASCII built-ins, estimate 2.5 JSON bytes/token (charge 4/5
+         * of the raw bytes, rounded up). Keep the 48-byte framing allowance intact.
+         * This is a heuristic, not native tokenization or a capacity guarantee.
+         */
+        internal fun toolDeclarationBudgetBytes(name: String, json: String): Int {
+            val raw = json.toByteArray(Charsets.UTF_8).size.toLong()
+            val estimated = if (name in COMPACT_TOOL_NAMES && json.all { it.code <= 0x7F }) {
+                (raw * 4 + 4) / 5
+            } else {
+                raw
+            }
+            return (estimated + TOOL_OVERHEAD_BYTES).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        }
+
         /** Conservative byte budget: reserve the configured share (at least 256t) for
          *  output and another 96t for chat-template/native framing. UTF-8 bytes / 2 approximates an upper
          *  token count for multilingual text more safely than 4 characters per token.
+         *  Tool costs are converted to this accounting unit before summation.
          *  This is still a heuristic, not a replacement for SDK tokenization. */
         internal fun outputTokenLimit(contextTokens: Int, prefillBytes: Int, requested: Int?): Int? {
             // Preserve model-default decode behavior when no limit was requested.
