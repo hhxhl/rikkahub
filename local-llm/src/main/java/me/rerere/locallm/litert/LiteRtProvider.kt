@@ -365,7 +365,7 @@ class LiteRtProvider(
                     id = part.toolCallId,
                     name = part.toolName,
                     argumentsJson = part.input.ifBlank { "{}" },
-                    output = localToolOutput(part.toolName, rawText, toolOutputByteLimit(trimmed.last(), historyBudget)),
+                    output = localToolOutput(part.toolName, rawText, toolOutputByteLimit(trimmed.last(), part.toolCallId, historyBudget)),
                 )
             }.orEmpty()
 
@@ -654,10 +654,9 @@ class LiteRtProvider(
     // Keep the budget bounded for a tool-heavy turn. If a new tool changes the
     // representation of older results, the runtime detects the changed prefix and
     // restores the original MODEL/TOOL batches rather than reusing stale KV state.
-    private fun toolOutputByteLimit(message: UIMessage, historyBudget: Int): Int =
-        // The output compactor accepts a UTF-8 byte limit. Allocate half of the
-        // history tokens at 2 bytes/token, then divide among executed tools.
-        (historyBudget / maxOf(1, message.getTools().count { it.isExecuted })).coerceAtLeast(1)
+    private fun toolOutputByteLimit(message: UIMessage, callId: String, historyBudget: Int): Int =
+        stableToolOutputByteLimit(historyBudget, callId,
+            message.parts.filterIsInstance<UIMessagePart.Tool>().map { it.toolCallId })
 
     private fun localToolOutput(name: String, raw: String, limit: Int): String =
         compactLocalToolOutput(name, raw.ifBlank { "(no output)" }, limit).ifBlank { "?" }
@@ -692,7 +691,7 @@ class LiteRtProvider(
                                     .filterIsInstance<UIMessagePart.Text>()
                                     .joinToString("") { it.text }
                                 append("\n<tool_result>")
-                                    .append(localToolOutput(part.toolName, outText, toolOutputByteLimit(msg, historyBudget)))
+                                    .append(localToolOutput(part.toolName, outText, toolOutputByteLimit(msg, part.toolCallId, historyBudget)))
                                     .append("</tool_result>")
                             }
                         }
@@ -723,7 +722,7 @@ class LiteRtProvider(
                             name = part.toolName,
                             argumentsJson = part.input.ifBlank { "{}" },
                             output = if (part.isExecuted) {
-                                localToolOutput(part.toolName, outputText, toolOutputByteLimit(this, historyBudget))
+                                localToolOutput(part.toolName, outputText, toolOutputByteLimit(this, part.toolCallId, historyBudget))
                             } else null,
                             batchId = localToolBatchId(part.toolCallId),
                         )

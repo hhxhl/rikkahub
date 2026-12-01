@@ -6,7 +6,6 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 
 /**
@@ -17,35 +16,103 @@ import kotlinx.serialization.json.put
  * small local model. Likewise, avoid presenting the entire search API response as a
  * sample answer: a small model may reproduce it instead of answering the user.
  */
+/**
+ * Split the same per-batch allowance among calls from the SAME native generation.
+ * Subsequent native batches must not shrink results already installed in KV.
+ * For non-LiteRT call IDs there is no reliable batch identity: use a stable per-call cap.
+ * The minimum allows a compact status/ID envelope; total prefill remains guarded by
+ * Provider cold budgeting and Runtime live KV budgeting.
+ */
+internal fun stableToolOutputByteLimit(historyBudget: Int, callId: String, callIds: List<String>): Int {
+    val batch = localToolBatchId(callId)
+    val count = if (batch == null) 1 else callIds.distinct().count { localToolBatchId(it) == batch }
+    return (historyBudget / count.coerceAtLeast(1)).coerceAtLeast(128)
+}
+
+private fun String.utf8Size(): Int = toByteArray(Charsets.UTF_8).size
+
+// Status, identifiers and other operation facts must never be clipped or fabricated.
+private val essentialResultFields = setOf("success", "error", "code", "action", "id", "url", "status", "read_only",
+    "count", "has_more", "publishedDate", "start", "end", "due", "reminder", "all_day")
+
+private fun isEssentialResultField(key: String): Boolean =
+    key in essentialResultFields || key.endsWith("_id")
+
+private fun parseStructuredResult(text: String): JsonElement? {
+    val trimmed = text.trim()
+    // Do not mistake unquoted plain text for a JSON primitive.
+    if (trimmed.firstOrNull() !in listOf('{', '[', '"') &&
+        trimmed !in listOf("true", "false", "null") &&
+        trimmed.toDoubleOrNull() == null) return null
+    return runCatching { Json.parseToJsonElement(trimmed) }.getOrNull()
+}
+
 internal fun compactLocalToolOutput(toolName: String, rawOutput: String, maxBytes: Int = Int.MAX_VALUE): String {
+    require(maxBytes > 0)
     val output = if (toolName == "search_web") compactLocalSearchOutput(rawOutput) else rawOutput
-    if (output.toByteArray(Charsets.UTF_8).size <= maxBytes) return output
-    if (toolName == "search_web") {
-        // Keep JSON and genuine citation metadata intact rather than cutting inside a string.
-        val payload = runCatching { Json.parseToJsonElement(output).jsonObject }.getOrNull()
-        if (payload != null) {
-            val items = (payload["items"] as? JsonArray).orEmptyItems()
-            for (count in items.size downTo 0) {
-                val candidate = buildJsonObject {
-                    put("truncated", true)
-                    put("items", JsonArray(items.take(count).mapNotNull { element ->
-                        val item = element as? JsonObject ?: return@mapNotNull null
-                        buildJsonObject {
-                            for (key in listOf("id", "title", "url", "publishedDate")) {
-                                item[key].stringOrNull()?.let { put(key, it) }
-                            }
-                            item["text"].stringOrNull()?.let { put("text", it.take(80)) }
-                        }
-                    }))
-                }.toString()
-                if (candidate.toByteArray(Charsets.UTF_8).size <= maxBytes) return candidate
-            }
-            if (maxBytes >= 2) return "{}"
-        }
-    }
+    if (output.utf8Size() <= maxBytes) return output
+
+    val parsed = parseStructuredResult(output)
+    if (parsed != null) return compactStructuredToolOutput(parsed, maxBytes)
+
+    // Only genuinely unstructured text may be shortened as plain text.
     val marker = "\n[Tool output shortened for local context]"
     if (maxBytes <= marker.length) return utf8Prefix(output, maxBytes)
     return utf8Prefix(output, maxBytes - marker.length) + marker
+}
+
+/**
+ * Preserve valid JSON when a result exceeds its allowance. Try retaining a prefix
+ * of records with progressively shorter free text, then a root status/ID envelope.
+ * A truncated array is explicitly wrapped rather than pretending it is complete.
+ */
+private fun compactStructuredToolOutput(value: JsonElement, maxBytes: Int): String {
+    fun fits(candidate: JsonElement): String? = candidate.toString().takeIf { it.utf8Size() <= maxBytes }
+    val root = when (value) {
+        is JsonObject -> value
+        is JsonArray -> buildJsonObject { put("items", value) }
+        is JsonPrimitive -> buildJsonObject { put("result", value) }
+    }
+
+    // Keep at least one meaningful record before considering an empty list.
+    for (textBytes in listOf(280, 120, 64, 24, 0)) {
+        for (items in listOf(20, 10, 5, 3, 2, 1)) {
+            val shortened = shrinkResult(root, items, textBytes) as JsonObject
+            val candidate = JsonObject(shortened + ("truncated" to JsonPrimitive(true)))
+            fits(candidate)?.let { return it }
+        }
+    }
+
+    // Never report a fabricated success/failure, alter an ID, or replace an error
+    // with an empty result. If even the essential envelope cannot fit, fail closed.
+    val essential = root.filterKeys(::isEssentialResultField)
+    val marker = JsonPrimitive(true)
+    val envelope = JsonObject(essential + ("truncated" to marker))
+    fits(envelope)?.let { return it }
+    // Never silently return a misleading empty object.
+    throw LocalContextBudgetException("Tool result status or identifiers exceed the local JSON output budget; increase context or reduce tools.")
+}
+
+private fun shrinkResult(value: JsonElement, maxItems: Int, maxTextBytes: Int): JsonElement = when (value) {
+    is JsonObject -> buildJsonObject {
+        for ((key, child) in value) {
+            if (isEssentialResultField(key) && child is JsonPrimitive) {
+                put(key, child)
+            } else if (key == "error") {
+                // Structured errors may contain a code and message. Preserve the
+                // original error object rather than lose its failure semantics.
+                put(key, child)
+            } else if (child is JsonPrimitive && child.isString) {
+                if (maxTextBytes > 0) {
+                    put(key, JsonPrimitive(utf8Prefix(child.content, maxTextBytes)))
+                }
+            } else {
+                put(key, shrinkResult(child, maxItems, maxTextBytes))
+            }
+        }
+    }
+    is JsonArray -> JsonArray(value.take(maxItems).map { shrinkResult(it, maxItems, maxTextBytes) })
+    is JsonPrimitive -> if (value.isString) JsonPrimitive(utf8Prefix(value.content, maxTextBytes)) else value
 }
 
 /** Truncate by UTF-8 bytes without splitting surrogate pairs. */
@@ -69,13 +136,18 @@ internal fun utf8Prefix(text: String, maxBytes: Int): String {
 }
 
 internal fun compactLocalSearchOutput(rawOutput: String): String {
-    val payload = runCatching { Json.parseToJsonElement(rawOutput).jsonObject }.getOrNull()
-        ?: return rawOutput.take(500)
+    val parsed = parseStructuredResult(rawOutput)
+    val payload = parsed as? JsonObject ?: return parsed?.toString() ?: safeCharPrefix(rawOutput, 500)
+    // Errors and other non-search-shaped payloads must not turn into an empty
+    // successful search result.
+    if ("error" in payload || "success" in payload && payload["success"] == JsonPrimitive(false) ||
+        payload["items"] !is JsonArray) return payload.toString()
     val items = (payload["items"] as? JsonArray).orEmptyItems()
     return buildJsonObject {
+        if (items.size > 3) put("truncated", true)
         // Provider-supplied answer can be useful, but not if it dominates 4096-token context.
         payload["answer"].stringOrNull()?.takeIf(String::isNotBlank)?.let {
-            put("answer", it.take(320))
+            put("answer", safeCharPrefix(it, 320))
         }
         put("items", JsonArray(items.take(3).mapNotNull { element ->
             val item = element as? JsonObject ?: return@mapNotNull null
@@ -84,15 +156,20 @@ internal fun compactLocalSearchOutput(rawOutput: String): String {
                     item[key].stringOrNull()?.let { put(key, it) }
                 }
                 item["text"].stringOrNull()?.takeIf(String::isNotBlank)?.let {
-                    put("text", it.take(280))
+                    put("text", safeCharPrefix(it, 280))
                 }
                 val highlights = (item["highlights"] as? JsonArray).orEmptyItems()
                     .mapNotNull { it.stringOrNull() }.take(2)
-                    .map { JsonPrimitive(it.take(120)) }
+                    .map { JsonPrimitive(safeCharPrefix(it, 120)) }
                 if (highlights.isNotEmpty()) put("highlights", JsonArray(highlights))
             }
         }))
     }.toString()
+}
+
+private fun safeCharPrefix(text: String, limit: Int): String {
+    val prefix = text.take(limit)
+    return if (prefix.lastOrNull()?.isHighSurrogate() == true) prefix.dropLast(1) else prefix
 }
 
 private fun JsonElement?.stringOrNull(): String? = (this as? JsonPrimitive)

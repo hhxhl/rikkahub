@@ -78,6 +78,17 @@ class LiteRtModelFileTest {
     // ---- tests ------------------------------------------------------------------------
 
     @Test
+    fun `SDK context is preferred to legacy header defaults`() {
+        assertEquals(4096, LiteRtModelFile.selectContextCeiling(4096, true, null, 2048, null))
+        assertEquals(4096, LiteRtModelFile.selectContextCeiling(4096, true, 32768, 2048, null))
+        assertEquals(1280, LiteRtModelFile.selectContextCeiling(4096, false, 1280, null, null))
+        assertEquals(2048, LiteRtModelFile.selectContextCeiling(4096, false, null, null, 2048))
+        assertEquals(32768, LiteRtModelFile.selectContextCeiling(null, null, 32768, 4096, null))
+        assertEquals(2048, LiteRtModelFile.selectContextCeiling(null, null, null, 2048, 4096))
+        assertNull(LiteRtModelFile.selectContextCeiling(0, null, 7, null, null))
+    }
+
+    @Test
     fun `reads the ceiling a file declares`() {
         // The shape of qwen3_0_6b_mixed_int4: sampler params, then field 5, then template.
         val metadata = bytesField(4, byteArrayOf(0x08, 0x02)) +

@@ -58,6 +58,7 @@ object LiteRtModelDefaults {
             ?.groupValues
             ?.get(1)
             ?.toIntOrNull()
+            ?.takeIf { it in 128..(1 shl 20) }
 
     private fun fallbackFor(modelFile: String): LiteRtModelConfig {
         val ceiling = contextCeilingFromFileName(modelFile)

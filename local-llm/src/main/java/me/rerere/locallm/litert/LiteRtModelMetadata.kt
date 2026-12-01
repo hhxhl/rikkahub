@@ -19,8 +19,17 @@ object LiteRtModelMetadata {
 
     // Native metadata may omit capabilities in legacy exports. Keep curated defaults
     // for those files rather than disabling features that already work.
-    internal data class FileInfo(val ceiling: Int?, val vision: Boolean, val audio: Boolean, val thinking: Boolean, val tools: Boolean,
-        val topK: Int, val topP: Double, val temperature: Double)
+    internal data class FileInfo(
+        val ceiling: Int?,
+        val vision: Boolean?,
+        val audio: Boolean?,
+        val thinking: Boolean?,
+        val tools: Boolean?,
+        val topK: Int,
+        val topP: Double,
+        val temperature: Double,
+        val dynamicContext: Boolean? = null,
+    )
     private data class CachedInfo(val path: String, val size: Long, val modified: Long, val info: FileInfo?)
     @Volatile private var cachedInfo: CachedInfo? = null
 
@@ -32,10 +41,20 @@ object LiteRtModelMetadata {
         val info = runCatching {
             ModelInfo.from(path).use { model ->
                 val llm = model as? ModelInfo.Llm ?: return@use null
-                val modalities = llm.inputModalities()
-                val sampler = llm.defaultSamplerParams()
-                FileInfo(llm.maxContextTokens().takeIf { it in 128..(1 shl 20) }, modalities.vision, modalities.audio,
-                    llm.supportsThinking(), llm.supportsFunctionCalling(), sampler.topK, sampler.topP.toDouble(), sampler.temperature.toDouble())
+                // An unavailable field must not discard all other successfully read metadata.
+                val modalities = runCatching { llm.inputModalities() }.getOrNull()
+                val sampler = runCatching { llm.defaultSamplerParams() }.getOrNull()
+                FileInfo(
+                    ceiling = runCatching { llm.maxContextTokens() }.getOrNull()?.takeIf { it in 128..(1 shl 20) },
+                    vision = modalities?.vision,
+                    audio = modalities?.audio,
+                    thinking = runCatching { llm.supportsThinking() }.getOrNull(),
+                    tools = runCatching { llm.supportsFunctionCalling() }.getOrNull(),
+                    topK = sampler?.topK ?: 0,
+                    topP = sampler?.topP?.toDouble() ?: Double.NaN,
+                    temperature = sampler?.temperature?.toDouble() ?: Double.NaN,
+                    dynamicContext = runCatching { llm.isDynamicContext() }.getOrNull(),
+                )
             }
         }.getOrNull()
         cachedInfo = CachedInfo(path, size, modified, info)
@@ -44,14 +63,20 @@ object LiteRtModelMetadata {
 
     internal fun runtimeConfig(file: File, modelId: String): LiteRtModelConfig {
         val base = LiteRtModelDefaults.forModelFile(modelId)
-        val info = inspect(file) ?: return base
-        val vision = base.supportsImage || info.vision
+        return applyNativeInfo(base, inspect(file))
+    }
+
+    internal fun applyNativeInfo(base: LiteRtModelConfig, info: FileInfo?): LiteRtModelConfig {
+        if (info == null) return base
+        // The SDK inspects actual encoder sections for media support, not the name.
+        val vision = info.vision ?: base.supportsImage
         val hasSampler = info.topK > 0 && info.topP in 0.0..1.0 && info.temperature.isFinite() && info.temperature >= 0.0
         return base.copy(
             supportsImage = vision,
             visionAccelerator = if (vision) base.visionAccelerator ?: "gpu" else null,
-            supportsAudio = base.supportsAudio || info.audio,
-            supportsThinking = base.supportsThinking || info.thinking,
+            supportsAudio = info.audio ?: base.supportsAudio,
+            // Older exports can omit the proto thinking flag. Retain explicit catalog defaults.
+            supportsThinking = info.thinking == true || base.supportsThinking,
             topK = if (hasSampler) info.topK else base.topK,
             topP = if (hasSampler) info.topP else base.topP,
             temperature = if (hasSampler) info.temperature else base.temperature,
@@ -70,12 +95,18 @@ object LiteRtModelMetadata {
             contextLength = (LiteRtModelFile.resolveContextCeiling(file, modelId, config) ?: config.maxTokens).coerceAtMost(32768))
     }
 
-    /** Trust a positive native declaration or a known tool-tuned export/family.
-     * Legacy Qwen files often omit this metadata. Other unknown models remain opt-in.
-     */
+    // The proto boolean does not distinguish an omitted legacy flag from false.
+    // Permit only explicitly known working exports, not an entire filename family.
+    private val legacyToolExports = setOf(
+        "qwen3-0.6b_dynamic_wi4b32_afp32.litertlm",
+        "qwen3-0.6b_ekv1280.litertlm",
+        "qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm",
+        "qwen3.5-0.8b_mixed48_h1024.litertlm",
+    )
+
     internal fun canDeclareTools(modelId: String, nativeTools: Boolean?): Boolean =
         nativeTools == true || LiteRtModelDefaults.isCuratedModel(modelId) ||
-            Regex("qwen[_.-]?[23]", RegexOption.IGNORE_CASE).containsMatchIn(modelId)
+            modelId.lowercase(java.util.Locale.ROOT) in legacyToolExports
 
     data class Capabilities(
         val inputModalities: List<Modality>,

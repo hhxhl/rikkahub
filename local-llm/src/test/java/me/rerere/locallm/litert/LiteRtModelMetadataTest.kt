@@ -73,6 +73,21 @@ class LiteRtModelMetadataTest {
         assertEquals(true, LiteRtModelMetadata.canDeclareTools("unknown.litertlm", true))
         assertEquals(false, LiteRtModelMetadata.canDeclareTools("unknown.litertlm", false))
         assertEquals(true, LiteRtModelMetadata.canDeclareTools("Qwen3-0.6B_dynamic_wi4b32_afp32.litertlm", false))
+        assertEquals(true, LiteRtModelMetadata.canDeclareTools("Qwen3.5-0.8B_mixed48_h1024.litertlm", false))
+        assertEquals(false, LiteRtModelMetadata.canDeclareTools("Qwen3-unknown-renamed.litertlm", false))
+    }
+
+    @Test
+    fun `SDK encoder metadata overrides catalog guesses but missing fields retain compatibility`() {
+        val base = LiteRtModelDefaults.forModelFile("gemma-4-E2B-it.litertlm")
+        val info = LiteRtModelMetadata.FileInfo(4096, false, false, false, false, 0, Double.NaN, Double.NaN)
+        val actual = LiteRtModelMetadata.applyNativeInfo(base, info)
+        assertEquals(false, actual.supportsImage)
+        assertEquals(false, actual.supportsAudio)
+        assertEquals(null, actual.visionAccelerator)
+        val missing = LiteRtModelMetadata.applyNativeInfo(base, info.copy(vision = null, audio = null))
+        assertEquals(true, missing.supportsImage)
+        assertEquals(true, missing.supportsAudio)
     }
 
     @Test

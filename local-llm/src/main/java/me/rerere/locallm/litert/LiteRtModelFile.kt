@@ -90,7 +90,7 @@ internal object LiteRtModelFile {
             val template = fields[FIELD_CHAT_TEMPLATE] as? ByteArray ?: continue
             if (!template.containsJinja()) continue
             val declared = fields[FIELD_MAX_TOKENS] as? Long ?: return@runCatching null
-            return@runCatching declared.toInt().takeIf { it in PLAUSIBLE_TOKENS }
+            return@runCatching declared.takeIf { it in PLAUSIBLE_TOKENS.first.toLong()..PLAUSIBLE_TOKENS.last.toLong() }?.toInt()
         }
         null
     }.onFailure {
@@ -98,27 +98,44 @@ internal object LiteRtModelFile {
     }.getOrNull()
 
     /**
-     * Resolve a context limit without confusing an exported KV cache length (ekvNNNN)
-     * with metadata field 5, which may be only the SDK's default context allocation.
-     *
-     * An explicit ekv marker is the exporter's cache-size declaration and therefore takes
-     * precedence when present. Without it we stay conservative: metadata, then catalog.
-     * Arbitrary overrides still cannot exceed this returned ceiling. A filename marker
-     * is not cryptographic proof, so a mismatched/misnamed third-party file can still fail;
-     * do not infer a larger KV cache solely from the base model's context window.
+     * Prefer SDK model inspection. In 0.20.0 maxContextTokens() can be the metadata
+     * default, rather than a physical KV ceiling (even for static graphs). Therefore
+     * never enlarge that reported capacity based only on a filename or catalog.
+     * An explicit export marker or a known smaller static catalog limit remains a
+     * conservative upper bound. The legacy header reader is a fallback only.
      */
     fun resolveContextCeiling(file: File, modelFile: String, config: LiteRtModelConfig): Int? {
         val packaged = LiteRtModelDefaults.contextCeilingFromFileName(file.name)
             ?: LiteRtModelDefaults.contextCeilingFromFileName(modelFile)
-        val metadataDefault = readDeclaredMaxTokens(file)
-        if (packaged != null) {
-            if (metadataDefault != null && metadataDefault != packaged) {
-                Log.i(TAG, "exported KV cache=$packaged, metadata default=$metadataDefault " +
-                    "for ${file.name}; using explicit ekv cache ceiling")
-            }
-            return packaged
+        val info = LiteRtModelMetadata.inspect(file)
+        val native = info?.ceiling
+        val legacy = if (native == null && packaged == null) readDeclaredMaxTokens(file) else null
+        val ceiling = selectContextCeiling(native, info?.dynamicContext, packaged, legacy, config.maxContextLength)
+        if (native != null && ceiling != native) {
+            Log.i(TAG, "SDK context=$native, dynamic=${info?.dynamicContext}, export=$packaged, " +
+                "catalog=${config.maxContextLength}; conservative context=$ceiling for ${file.name}")
         }
-        return metadataDefault ?: LiteRtModelMetadata.inspect(file)?.ceiling ?: config.maxContextLength
+        return ceiling
+    }
+
+    internal fun selectContextCeiling(
+        native: Int?,
+        dynamic: Boolean?,
+        packaged: Int?,
+        legacy: Int?,
+        catalog: Int?,
+    ): Int? {
+        val sdk = native?.takeIf { it in PLAUSIBLE_TOKENS }
+        val export = packaged?.takeIf { it in PLAUSIBLE_TOKENS }
+        val known = catalog?.takeIf { it in PLAUSIBLE_TOKENS }
+        if (sdk != null) {
+            // On a dynamic model the SDK value is still the safe known default, not
+            // proof that any larger requested allocation is supported.
+            return listOfNotNull(sdk, export, known.takeIf { dynamic != true }).minOrNull()
+        }
+        // Historical export markers record a baked cache while field 5 may be
+        // only a smaller default. Keep the existing fallback when inspection fails.
+        return export ?: legacy?.takeIf { it in PLAUSIBLE_TOKENS } ?: known
     }
 
     /**

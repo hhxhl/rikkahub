@@ -51,6 +51,64 @@ class LiteRtToolOutputTest {
     }
 
     @Test
+    fun `later tool batches never change the earlier output allowance`() {
+        val first = "litert-one-tool-0"
+        val second = "litert-one-tool-1"
+        val later = "litert-two-tool-0"
+        val initial = listOf(first, second)
+        val expanded = initial + later
+        assertEquals(878, stableToolOutputByteLimit(1756, first, initial))
+        assertEquals(878, stableToolOutputByteLimit(1756, first, expanded))
+        assertEquals(1756, stableToolOutputByteLimit(1756, later, expanded))
+        val original = """{"success":true,"event_id":123,"title":"${"中文😀".repeat(500)}"}"""
+        assertEquals(compactLocalToolOutput("calendar", original, stableToolOutputByteLimit(1756, first, initial)),
+            compactLocalToolOutput("calendar", original, stableToolOutputByteLimit(1756, first, expanded)))
+    }
+
+    @Test
+    fun `calendar write preserves status and IDs and stays valid JSON`() {
+        val raw = """{"success":true,"action":"create","event_id":123,"calendar_id":456,"title":"${"中文😀".repeat(500)}"}"""
+        val out = compactLocalToolOutput("calendar", raw, 180)
+        val parsed = Json.parseToJsonElement(out).jsonObject
+        assertTrue(out.toByteArray(Charsets.UTF_8).size <= 180)
+        assertEquals("true", parsed["success"]!!.jsonPrimitive.content)
+        assertEquals("123", parsed["event_id"]!!.jsonPrimitive.content)
+        assertEquals("456", parsed["calendar_id"]!!.jsonPrimitive.content)
+        assertEquals("true", parsed["truncated"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `task query truncates records without invalid JSON`() {
+        val raw = """{"action":"query","read_only":true,"count":20,"tasks":[${(1..20).joinToString(",") { """{"task_id":$it,"title":"${"x".repeat(120)}"}""" }}]}"""
+        val out = compactLocalToolOutput("task", raw, 300)
+        val result = Json.parseToJsonElement(out).jsonObject
+        assertTrue(out.toByteArray(Charsets.UTF_8).size <= 300)
+        assertEquals("true", result["truncated"]!!.jsonPrimitive.content)
+        assertEquals("20", result["count"]!!.jsonPrimitive.content)
+        assertTrue(result["tasks"]!!.jsonArray.size < 20)
+        assertEquals("1", result["tasks"]!!.jsonArray.first().jsonObject["task_id"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `search error is not converted into a successful empty search`() {
+        val raw = """{"success":false,"error":"NETWORK_ERROR","message":"${"x".repeat(500)}"}"""
+        val out = compactLocalToolOutput("search_web", raw, 160)
+        val result = Json.parseToJsonElement(out).jsonObject
+        assertEquals("false", result["success"]!!.jsonPrimitive.content)
+        assertEquals("NETWORK_ERROR", result["error"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `non object JSON search result stays valid under budget`() {
+        val raw = """[{"id":"abc","text":"${"x".repeat(1000)}"}]"""
+        val out = compactLocalToolOutput("search_web", raw, 160)
+        assertTrue(out.toByteArray(Charsets.UTF_8).size <= 160)
+        val parsed = Json.parseToJsonElement(out).jsonObject
+        assertEquals("true", parsed["truncated"]!!.jsonPrimitive.content)
+        assertEquals("abc", parsed["items"]!!.jsonArray.first().jsonObject["id"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun `malformed search output is safely bounded`() {
         val raw = "invalid".repeat(900)
         assertEquals(500, compactLocalToolOutput("search_web", raw).length)
