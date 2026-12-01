@@ -26,7 +26,10 @@ import kotlinx.serialization.json.put
 internal fun stableToolOutputByteLimit(historyBudget: Int, callId: String, callIds: List<String>): Int {
     val batch = localToolBatchId(callId)
     val count = if (batch == null) 1 else callIds.distinct().count { localToolBatchId(it) == batch }
-    return (historyBudget / count.coerceAtLeast(1)).coerceAtLeast(128)
+    // Allocate half of the history token budget to each complete batch, then
+    // convert via the measurement adapter. Same allowance as before (2 B/token).
+    val batchBytes = LiteRtTokenEstimator.estimatedTextByteCapacity(historyBudget) / 2
+    return (batchBytes / count.coerceAtLeast(1)).coerceIn(128L, Int.MAX_VALUE.toLong()).toInt()
 }
 
 private fun String.utf8Size(): Int = toByteArray(Charsets.UTF_8).size

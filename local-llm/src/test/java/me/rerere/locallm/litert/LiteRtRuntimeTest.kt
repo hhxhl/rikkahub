@@ -90,7 +90,7 @@ class LiteRtRuntimeTest {
         val assistant = Turn(ROLE_ASSISTANT, "tool result")
         val result = RuntimeToolResult("id", "search_web", "{}", "你好")
         val pending = PendingToolBatch(listOf(user.signature), listOf(RuntimeToolCall("id", "search_web", "{}")))
-        assertEquals(LiteRtRuntime.incrementalInputTokens("", listOf(result)),
+        assertEquals(LiteRtTokenEstimator.incrementalInputTokens("", listOf(result)),
             LiteRtRuntime.reusableInputTokens(emptyList(), null, pending, listOf(user, assistant), listOf(result)))
         assertEquals(null, LiteRtRuntime.reusableInputTokens(emptyList(), null, pending,
             listOf(user, assistant), listOf(result.copy(id = "other"))))

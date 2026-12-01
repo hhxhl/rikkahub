@@ -77,6 +77,39 @@ internal fun <T> trimOldestConversationSegment(
 }
 
 /**
+ * Select whole USER-led segments, keeping the existing summary and current request.
+ * An unrepresentable old tool result is a non-fitting history candidate, not an
+ * immediate terminal error. Let the host summarize it before any native submission.
+ */
+internal fun <T> selectLocalColdHistory(
+    messages: List<T>,
+    isUser: (T) -> Boolean,
+    isCheckpoint: (T) -> Boolean,
+    preferCompression: Boolean,
+    fits: (List<T>) -> Boolean,
+): List<T> {
+    var selected = messages
+    while (!fits(selected) && selected.size > 1) {
+        val checkpoint = selected.firstOrNull()?.takeIf(isCheckpoint)
+        val tail = if (checkpoint == null) selected else selected.drop(1)
+        val next = trimOldestConversationSegment(tail, isUser)
+        if (next.size == tail.size) break
+        if (preferCompression) throw LocalContextCompressionRequiredException()
+        selected = if (checkpoint == null) next else listOf(checkpoint) + next
+    }
+    return selected
+}
+
+/** Capture only expected budget errors; cancellation and other failures propagate. */
+internal fun <T> captureLocalBudgetFailure(block: () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (e: LocalContextBudgetException) {
+        Result.failure(e)
+    }
+
+
+/**
  * Outcome of [decideImageForwarding]: whether to hand image bytes to the runtime this turn,
  * and whether the user's attached images were dropped in a way that warrants a chat note.
  */
@@ -289,7 +322,7 @@ class LiteRtProvider(
         val contextTokens = effectiveMaxNumTokens
         val combinedSystem = trimmedSystemTexts.trim()
         val systemBytes = combinedSystem.toByteArray(Charsets.UTF_8).size
-        val systemTokens = estimateTextTokens(systemBytes.toLong())
+        val systemTokens = LiteRtTokenEstimator.estimateTextTokens(systemBytes.toLong())
         val reservePercent = runtimeSettings.responseReservePercent
         val toolThreshold = runtimeSettings.toolEnableThresholdTokens
         val toolBudgetPercent = runtimeSettings.toolBudgetPercent
@@ -306,7 +339,7 @@ class LiteRtProvider(
             val declaration = LiteRtToolDeclaration(tool)
             val json = declaration.declarationJson
             val jsonBytes = json.toByteArray(Charsets.UTF_8).size
-            val cost = estimateToolTokens(tool.name, json)
+            val cost = LiteRtTokenEstimator.estimateToolTokens(tool.name, json)
             val fits = cost <= toolTokenBudget - toolTokensUsed
             Log.i(TAG, "tool declaration: ${tool.name} json=${jsonBytes}B " +
                 "estimatedTokens=${cost}t status=${if (fits) "loaded" else "skipped"}")
@@ -326,7 +359,7 @@ class LiteRtProvider(
                 TAG,
                 "declared ${nativeTools.size}/${params.tools.size} tool(s) natively, " +
                     "$toolTokensUsed/$toolTokenBudget estimated tokens " +
-                    "(json=${toolJsonBytesUsed}B, overhead=${nativeTools.size * TOOL_OVERHEAD_TOKENS}t, " +
+                    "(json=${toolJsonBytesUsed}B, overhead=${nativeTools.size * LiteRtTokenEstimator.TOOL_OVERHEAD_TOKENS}t, " +
                     "context ${contextTokens}t, threshold ${toolThreshold}t, tool budget ${toolBudgetPercent}%)",
             )
         }
@@ -349,25 +382,37 @@ class LiteRtProvider(
         }
         val untrimmedTurnCount = trimmed.size
         val historyBudget = historyTokenBudget(contextTokens, systemTokens, toolTokensUsed, reservePercent)
-        var turns = trimmed.map { it.toTurn(historyBudget, config) }
-        // The final ASSISTANT message contains the host's executed tool parts.
-        // Preserve call ids and arguments for exact matching against SDK tool calls.
-        // Earlier tool parts in the same assistant turn are harmless: the runtime only
-        // selects ids from the currently pending batch.
-        fun collectToolResults(): List<RuntimeToolResult> = trimmed.lastOrNull()
-            ?.takeIf { it.role == MessageRole.ASSISTANT }
-            ?.parts?.filterIsInstance<UIMessagePart.Tool>()
-            ?.filter { it.isExecuted }
-            ?.mapNotNull { part ->
-                val rawText = part.output.filterIsInstance<UIMessagePart.Text>()
-                    .joinToString("") { it.text }
-                RuntimeToolResult(
-                    id = part.toolCallId,
-                    name = part.toolName,
-                    argumentsJson = part.input.ifBlank { "{}" },
-                    output = localToolOutput(part.toolName, rawText, toolOutputByteLimit(trimmed.last(), part.toolCallId, historyBudget)),
-                )
-            }.orEmpty()
+        // Project each message once, retaining expected budget failures as data.
+        // An invalid old tool result must prevent Warm reuse but still allow the
+        // cold path to request compression or safely trim complete older segments.
+        val projected = trimmed.map { message ->
+            message to captureLocalBudgetFailure { message.toTurn(historyBudget, config) }
+        }
+        fun projectedTurns(entries: List<Pair<UIMessage, Result<Turn>>>): List<Turn>? {
+            if (entries.any { it.second.isFailure }) return null
+            return entries.map { it.second.getOrThrow() }
+        }
+        var turns = projectedTurns(projected).orEmpty()
+
+        // Use the exact already-projected result text (same as native history).
+        // Never try to compact an invalid old result a second time here.
+        fun collectToolResults(): List<RuntimeToolResult> {
+            val last = trimmed.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT } ?: return emptyList()
+            val replay = turns.lastOrNull()?.nativeParts?.filterIsInstance<NativeReplayPart.Tool>()
+                ?: return emptyList()
+            val parts = last.parts.filterIsInstance<UIMessagePart.Tool>()
+            check(parts.size == replay.size) { "LiteRT tool projection mismatch" }
+            return parts.zip(replay).mapNotNull { (part, native) ->
+                native.output?.let { output ->
+                    RuntimeToolResult(
+                        id = part.toolCallId,
+                        name = native.name,
+                        argumentsJson = native.argumentsJson,
+                        output = output,
+                    )
+                }
+            }
+        }
 
         var toolResults = collectToolResults()
         var coldBlob = ""
@@ -376,36 +421,36 @@ class LiteRtProvider(
         // Called by ensureLoaded under its mutex, BEFORE installing any cold history in
         // the SDK. Warm requests never render or budget the entire conversation again.
         fun prepareColdHistory(): List<Turn> {
-            coldBlob = renderColdBlob(trimmed, historyBudget)
-            while (estimateTextTokens(coldBlob.toByteArray(Charsets.UTF_8).size.toLong()) > historyBudget && trimmed.size > 1) {
-                // Keep the existing summary; dropping it would forget all earlier turns.
-                val checkpoint = trimmed.firstOrNull()?.takeIf { it.isContextCheckpoint }
-                val tail = if (checkpoint == null) trimmed else trimmed.drop(1)
-                val next = trimOldestConversationSegment(tail) { it.role == MessageRole.USER }
-                if (next.size == tail.size) break
-                trimmed = if (checkpoint == null) next else listOf(checkpoint) + next
-                coldBlob = renderColdBlob(trimmed, historyBudget)
-            }
+            val selected = selectLocalColdHistory(
+                messages = projected,
+                isUser = { it.first.role == MessageRole.USER },
+                isCheckpoint = { it.first.isContextCheckpoint },
+                preferCompression = params.preferContextCompression,
+                fits = { entries ->
+                    projectedTurns(entries)?.let { candidate ->
+                        LiteRtTokenEstimator.estimateTextTokens(renderColdBlob(candidate)) <= historyBudget
+                    } ?: false
+                },
+            )
+            // At this point no older complete segment remains that can be removed.
+            // A retained summary/current request with an invalid result must fail
+            // explicitly, rather than feed missing or fabricated tool data to the SDK.
+            turns = selected.map { it.second.getOrThrow() }
+            trimmed = selected.map { it.first }
+            toolResults = collectToolResults()
+            coldBlob = renderColdBlob(turns)
             if (trimmed.size != untrimmedTurnCount) {
-                if (params.preferContextCompression) {
-                    Log.i(TAG, "history requires compression before LiteRT generation")
-                    throw LocalContextCompressionRequiredException()
-                }
                 Log.i(TAG, "history trimmed: $untrimmedTurnCount -> ${trimmed.size} turns; " +
                     "dropped=${untrimmedTurnCount - trimmed.size}")
             }
             val historyBytes = coldBlob.toByteArray(Charsets.UTF_8).size
-            val historyTokens = estimateTextTokens(historyBytes.toLong())
+            val historyTokens = LiteRtTokenEstimator.estimateTextTokens(historyBytes.toLong())
             if (historyTokens > historyBudget) {
                 throw LocalContextBudgetException(
                     "Latest message or retained summary exceeds the safe local context budget ($historyTokens > " +
                         "$historyBudget estimated tokens for ${contextTokens} tokens). " +
                         "Shorten the message, reduce enabled tools, or use a larger context model."
                 )
-            }
-            if (trimmed.size != untrimmedTurnCount) {
-                turns = trimmed.map { it.toTurn(historyBudget, config) }
-                toolResults = collectToolResults()
             }
             // Keep actual UTF-8 sizes separate from estimated token costs.
             // LiteRT-LM does not expose an exact preflight token counter through this API.
@@ -651,9 +696,8 @@ class LiteRtProvider(
      * `<tool_call>…</tool_call>` / `<tool_result>…</tool_result>` shape the prompt prefix
      * teaches the model, preserving prompt-engineered tool-calling continuity across turns.
      */
-    // Keep the budget bounded for a tool-heavy turn. If a new tool changes the
-    // representation of older results, the runtime detects the changed prefix and
-    // restores the original MODEL/TOOL batches rather than reusing stale KV state.
+    // Each native batch has a stable output allowance. Later batches do not
+    // retroactively shrink the already-projected result in the live KV prefix.
     private fun toolOutputByteLimit(message: UIMessage, callId: String, historyBudget: Int): Int =
         stableToolOutputByteLimit(historyBudget, callId,
             message.parts.filterIsInstance<UIMessagePart.Tool>().map { it.toolCallId })
@@ -746,24 +790,21 @@ class LiteRtProvider(
      * native initialMessages + the latest user message. For non-user-ending tool continuations,
      * keep the previous text fallback until native tool-result replay is implemented.
      */
-    private fun renderColdBlob(messages: List<UIMessage>, historyBudget: Int): String =
-        if (messages.size == 1) renderTurnRawText(messages[0], historyBudget)
-        else renderHistoryAsChatML(messages, historyBudget)
+    private fun renderColdBlob(turns: List<Turn>): String =
+        if (turns.size == 1) turns[0].rawText
+        else renderHistoryAsChatML(turns)
 
-    private fun renderHistoryAsChatML(messages: List<UIMessage>, historyBudget: Int): String = buildString {
+    private fun renderHistoryAsChatML(turns: List<Turn>): String = buildString {
         var first = true
-        for (msg in messages) {
-            if (msg.role == MessageRole.SYSTEM || msg.role == MessageRole.TOOL) continue
+        for (turn in turns) {
             if (!first) append("\n")
             first = false
-            when (msg.role) {
-                MessageRole.USER -> append("User: ").append(renderTurnRawText(msg, historyBudget))
-                MessageRole.ASSISTANT -> append("Assistant: ").append(renderTurnRawText(msg, historyBudget))
-                else -> { /* unreachable — filtered above */ }
+            when (turn.role) {
+                ROLE_USER -> append("User: ").append(turn.rawText)
+                ROLE_ASSISTANT -> append("Assistant: ").append(turn.rawText)
+                else -> Unit
             }
         }
-        // Trailing assistant cue gives the model a clear "your turn" signal even after the
-        // chat template wraps the input. Cheap belt-and-braces vs. the model going silent.
         if (isNotEmpty()) append("\nAssistant: ")
     }
 
@@ -840,30 +881,6 @@ class LiteRtProvider(
             "[Note: this model's vision encoder is unavailable on this device, so attached " +
                 "images were not analysed. Replying from text only.]\n\n"
 
-        internal const val TEMPLATE_OVERHEAD_TOKENS = 96
-        private const val TOOL_OVERHEAD_TOKENS = 24
-
-        // Use a less conservative estimate for known compact local declarations.
-        // Keep other tool names and non-ASCII schemas at 2 B/token.
-        private val COMPACT_TOOL_NAMES = setOf(
-            "search_web", "scrape_web", "get_time_info", "eval_javascript",
-            "ask_user", "chart_display", "calendar", "task",
-        )
-
-        /** Round up at the boundary; all subsequent budgeting uses tokens. */
-        internal fun estimateTextTokens(utf8Bytes: Long): Int {
-            require(utf8Bytes >= 0)
-            return (utf8Bytes / 2 + utf8Bytes % 2).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        }
-
-        /** Estimate JSON tokens directly, plus a per-tool template allowance. */
-        internal fun estimateToolTokens(name: String, json: String): Int {
-            val raw = json.toByteArray(Charsets.UTF_8).size.toLong()
-            val divisor = if (name in COMPACT_TOOL_NAMES && json.all { it.code <= 0x7F }) 3 else 2
-            return ((raw + divisor - 1) / divisor + TOOL_OVERHEAD_TOKENS)
-                .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-        }
-
         internal fun responseReserveTokens(contextTokens: Int, responseReservePercent: Int): Int {
             require(responseReservePercent in 10..75)
             return maxOf(256, (contextTokens.toLong() * responseReservePercent / 100).toInt())
@@ -871,14 +888,14 @@ class LiteRtProvider(
 
         internal fun outputTokenLimit(contextTokens: Int, prefillTokens: Int, requested: Int?): Int? {
             // Preserve model-default decode behavior when no limit was requested.
-            val available = (contextTokens.toLong() - TEMPLATE_OVERHEAD_TOKENS - prefillTokens)
+            val available = (contextTokens.toLong() - LiteRtTokenEstimator.TEMPLATE_OVERHEAD_TOKENS - prefillTokens)
                 .coerceAtLeast(1).toInt()
             return requested?.takeIf { it > 0 }?.coerceAtMost(available)
         }
 
         internal fun promptTokenBudget(contextTokens: Int, responseReservePercent: Int = 25): Int =
             (contextTokens - responseReserveTokens(contextTokens, responseReservePercent) -
-                TEMPLATE_OVERHEAD_TOKENS).coerceAtLeast(0)
+                LiteRtTokenEstimator.TEMPLATE_OVERHEAD_TOKENS).coerceAtLeast(0)
 
         /** Cap tools at the configured share of remaining input tokens (default 50%).
          *  Unused declaration budget remains available to dialogue; the maximum share is 90%.

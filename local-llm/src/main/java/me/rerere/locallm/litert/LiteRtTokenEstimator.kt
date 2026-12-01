@@ -1,0 +1,48 @@
+package me.rerere.locallm.litert
+
+/**
+ * Temporary token measurement adapter for LiteRT-LM's Kotlin API.
+ *
+ * Policy lives in Provider/Runtime: reserve, declaration selection, history
+ * compression and warm/cold reuse. This file owns only approximate measurement
+ * and template/encoding allowances. Actual live KV counts still come from
+ * Conversation.getTokenCount(). Replace these estimates with native preflight
+ * counting when the Kotlin SDK exposes it; no policy change is implied.
+ */
+internal object LiteRtTokenEstimator {
+    const val TEMPLATE_OVERHEAD_TOKENS = 96
+    const val TOOL_OVERHEAD_TOKENS = 24
+    private const val TOOL_RESULT_OVERHEAD_BYTES = 48
+
+    private val COMPACT_TOOL_NAMES = setOf(
+        "search_web", "scrape_web", "get_time_info", "eval_javascript",
+        "ask_user", "chart_display", "calendar", "task",
+    )
+
+    fun estimateTextTokens(utf8Bytes: Long): Int {
+        require(utf8Bytes >= 0)
+        return (utf8Bytes / 2 + utf8Bytes % 2).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    fun estimateTextTokens(text: String): Int =
+        estimateTextTokens(text.toByteArray(Charsets.UTF_8).size.toLong())
+
+    fun estimateToolTokens(name: String, json: String): Int {
+        val raw = json.toByteArray(Charsets.UTF_8).size.toLong()
+        val divisor = if (name in COMPACT_TOOL_NAMES && json.all { it.code <= 0x7F }) 3 else 2
+        return ((raw + divisor - 1) / divisor + TOOL_OVERHEAD_TOKENS)
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    fun incrementalInputTokens(text: String, results: List<RuntimeToolResult>? = null): Int {
+        val bytes = if (results != null) results.sumOf {
+            it.name.toByteArray(Charsets.UTF_8).size.toLong() +
+                it.output.toByteArray(Charsets.UTF_8).size + TOOL_RESULT_OVERHEAD_BYTES
+        } else text.toByteArray(Charsets.UTF_8).size.toLong()
+        return estimateTextTokens(bytes)
+    }
+
+    /** Inverse of the current conservative 2-byte/token text estimate. */
+    fun estimatedTextByteCapacity(tokens: Int): Long =
+        tokens.coerceAtLeast(0).toLong() * 2
+}

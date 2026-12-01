@@ -1460,7 +1460,7 @@ class LiteRtRuntime(
             // The live KV count is an inexpensive snapshot, not a hypothetical prompt
             // tokenizer. Use it only for a verified warm append or native TOOL continuation.
             val warmRemaining = if (nativeToolResults != null || plan is TurnPlan.Warm) {
-                val inputTokens = incrementalInputTokens(inputText, nativeToolResults)
+                val inputTokens = LiteRtTokenEstimator.incrementalInputTokens(inputText, nativeToolResults)
                 val occupied = runCatching { conv.getTokenCount() }.getOrNull()
                 remainingWarmTokens(instance.engineKey.maxNumTokens, occupied, inputTokens)
             } else null
@@ -1777,18 +1777,9 @@ class LiteRtRuntime(
             return nativeReplayHistory(history.dropLast(1), userMessage)
         }
 
-        /** Shared incremental estimate: do not charge historical messages again. */
-        internal fun incrementalInputTokens(text: String, results: List<RuntimeToolResult>? = null): Int {
-            val bytes = if (results != null) results.sumOf {
-                it.name.toByteArray(Charsets.UTF_8).size.toLong() +
-                    it.output.toByteArray(Charsets.UTF_8).size + 48
-            } else text.toByteArray(Charsets.UTF_8).size.toLong()
-            return LiteRtProvider.estimateTextTokens(bytes)
-        }
-
         internal fun remainingWarmTokens(contextTokens: Int, occupied: Int?, inputTokens: Int): Int? {
             if (occupied == null || occupied <= 0) return null
-            return (contextTokens.toLong() - occupied - inputTokens - LiteRtProvider.TEMPLATE_OVERHEAD_TOKENS)
+            return (contextTokens.toLong() - occupied - inputTokens - LiteRtTokenEstimator.TEMPLATE_OVERHEAD_TOKENS)
                 .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
         }
 
@@ -1808,11 +1799,11 @@ class LiteRtRuntime(
                         turn.audio.any { !it.url.startsWith("data:", ignoreCase = true) }
                 }) return null
             val matched = matchNativeToolResults(pending, history, supplied)
-            if (matched != null) return incrementalInputTokens("", matched)
+            if (matched != null) return LiteRtTokenEstimator.incrementalInputTokens("", matched)
             if (supplied.isNotEmpty() || last.role != ROLE_USER) return null
             val prefix = reconciledToolTurnSignatures(completed, history) ?: processed
             return if (planTurns(prefix, history.map { it.signature }, false) is TurnPlan.Warm) {
-                incrementalInputTokens(last.rawText)
+                LiteRtTokenEstimator.incrementalInputTokens(last.rawText)
             } else null
         }
 

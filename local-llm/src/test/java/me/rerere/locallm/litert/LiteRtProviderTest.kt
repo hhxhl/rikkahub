@@ -147,11 +147,11 @@ class LiteRtToolDeclarationBudgetTest {
 
     @Test
     fun `text estimation rounds up without overflowing`() {
-        assertEquals(0, LiteRtProvider.estimateTextTokens(0))
-        assertEquals(1, LiteRtProvider.estimateTextTokens(1))
-        assertEquals(2, LiteRtProvider.estimateTextTokens(3))
-        assertEquals(82, LiteRtProvider.estimateTextTokens(164))
-        assertEquals(Int.MAX_VALUE, LiteRtProvider.estimateTextTokens(Long.MAX_VALUE))
+        assertEquals(0, LiteRtTokenEstimator.estimateTextTokens(0))
+        assertEquals(1, LiteRtTokenEstimator.estimateTextTokens(1))
+        assertEquals(2, LiteRtTokenEstimator.estimateTextTokens(3))
+        assertEquals(82, LiteRtTokenEstimator.estimateTextTokens(164))
+        assertEquals(Int.MAX_VALUE, LiteRtTokenEstimator.estimateTextTokens(Long.MAX_VALUE))
     }
 
     @Test
@@ -159,23 +159,23 @@ class LiteRtToolDeclarationBudgetTest {
         val json = "a".repeat(100)
         for (name in listOf("search_web", "scrape_web", "get_time_info", "eval_javascript",
             "ask_user", "chart_display", "calendar", "task")) {
-            assertEquals(58, LiteRtProvider.estimateToolTokens(name, json))
+            assertEquals(58, LiteRtTokenEstimator.estimateToolTokens(name, json))
         }
-        assertEquals(26, LiteRtProvider.estimateToolTokens("task", "abcdef"))
-        assertEquals(25, LiteRtProvider.estimateToolTokens("task", "a"))
+        assertEquals(26, LiteRtTokenEstimator.estimateToolTokens("task", "abcdef"))
+        assertEquals(25, LiteRtTokenEstimator.estimateToolTokens("task", "a"))
     }
 
     @Test
     fun `unknown and non ASCII declarations keep conservative accounting`() {
-        assertEquals(74, LiteRtProvider.estimateToolTokens("custom_mcp", "a".repeat(100)))
-        assertEquals(26, LiteRtProvider.estimateToolTokens("task", "a中"))
-        assertEquals(26, LiteRtProvider.estimateToolTokens("task", "😀"))
+        assertEquals(74, LiteRtTokenEstimator.estimateToolTokens("custom_mcp", "a".repeat(100)))
+        assertEquals(26, LiteRtTokenEstimator.estimateToolTokens("task", "a中"))
+        assertEquals(26, LiteRtTokenEstimator.estimateToolTokens("task", "😀"))
     }
 
     @Test
     fun `tool estimate uses same accounting for selection history and output`() {
-        val tools = LiteRtProvider.estimateToolTokens("calendar", "a".repeat(1000)) +
-            LiteRtProvider.estimateToolTokens("task", "a".repeat(800))
+        val tools = LiteRtTokenEstimator.estimateToolTokens("calendar", "a".repeat(1000)) +
+            LiteRtTokenEstimator.estimateToolTokens("task", "a".repeat(800))
         assertEquals(649, tools)
         val system = 82
         val input = LiteRtProvider.promptTokenBudget(4096, 25)
@@ -375,5 +375,59 @@ class LiteRtHistoryTrimmingTest {
     fun `will not orphan an assistant when no later user exists`() {
         val entries = listOf("U:question", "A:tool-result")
         assertEquals(entries, trimOldestConversationSegment(entries) { it.startsWith("U:") })
+    }
+}
+
+class LiteRtColdHistorySelectionTest {
+    private data class Entry(val role: String, val text: String, val valid: Boolean = true)
+
+    private val checkpoint = Entry("checkpoint", "summary")
+    private val oldUser = Entry("user", "old question")
+    private val badResult = Entry("assistant", "oversized essential tool JSON", valid = false)
+    private val currentUser = Entry("user", "current question")
+
+    private fun select(entries: List<Entry>, preferCompression: Boolean): List<Entry> =
+        selectLocalColdHistory(
+            messages = entries,
+            isUser = { it.role == "user" },
+            isCheckpoint = { it.role == "checkpoint" },
+            preferCompression = preferCompression,
+            fits = { candidate -> candidate.all { it.valid } },
+        )
+
+    @Test(expected = LocalContextCompressionRequiredException::class)
+    fun `old unrepresentable result requests host compression before native inference`() {
+        select(listOf(checkpoint, oldUser, badResult, currentUser), true)
+    }
+
+    @Test
+    fun `failed or disabled compression trims whole invalid old segment but keeps summary and current input`() {
+        assertEquals(listOf(checkpoint, currentUser),
+            select(listOf(checkpoint, oldUser, badResult, currentUser), false))
+    }
+
+    @Test
+    fun `current tool result is never silently trimmed or replaced`() {
+        val current = listOf(checkpoint, currentUser, badResult)
+        assertEquals(current, select(current, false))
+        assertEquals(current, select(current, true))
+    }
+
+    @Test
+    fun `valid history keeps all turns even with compression enabled`() {
+        val entries = listOf(checkpoint, oldUser, Entry("assistant", "answer"), currentUser)
+        assertEquals(entries, select(entries, true))
+    }
+
+    @Test
+    fun `only budget exceptions become deferred failures`() {
+        val failure = LocalContextBudgetException("too large")
+        assertEquals(failure, captureLocalBudgetFailure<String> { throw failure }.exceptionOrNull())
+        assertEquals("ok", captureLocalBudgetFailure { "ok" }.getOrThrow())
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun `unexpected projection failures propagate immediately`() {
+        captureLocalBudgetFailure<String> { error("unexpected") }
     }
 }

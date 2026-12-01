@@ -158,7 +158,7 @@ class LiteRtToolDeclarationTest {
     @Test
     fun `both calendar and task tools fit a typical 4096 token tool budget`() {
         val tokens = calendarTaskTools().sumOf {
-            LiteRtProvider.estimateToolTokens(it.name, LiteRtToolDeclaration(it).declarationJson)
+            LiteRtTokenEstimator.estimateToolTokens(it.name, LiteRtToolDeclaration(it).declarationJson)
         }
         val budget = LiteRtProvider.toolDeclarationTokenBudget(4096, 250, 25, 1280)
         assertTrue("Declarations use $tokens estimated tokens; budget is $budget", tokens <= budget)
