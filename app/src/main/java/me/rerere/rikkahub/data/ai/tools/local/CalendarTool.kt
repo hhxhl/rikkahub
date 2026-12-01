@@ -26,409 +26,347 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 
-internal fun buildCalendarQueryTool(context: Context): Tool = Tool(
-    name = "calendar_query",
+internal fun buildCalendarTool(context: Context): Tool = Tool(
+    name = "calendar",
     description = """
-        List device calendars (action=list) or query events (action=query, default). Use calendar_id to filter events.
-        Specify a custom interval with 'begin'/'end', or use the 'range' preset (today/week/month).
-        Returns a list of events with title, description, location, start/end times, and calendar info.
-        The device timezone is '${ZoneId.systemDefault()}' (UTC offset ${OffsetDateTime.now().offset});
-        times without an explicit offset are interpreted in this timezone.
-        Requires the 'Calendar' permission; if it is not granted, an error is returned and the
-        permission request is triggered automatically.
+        Manage device calendar events. Always specify action: list calendars, query events, create, update or delete.
+        For a request to create an event, use action=create directly with title and start; do not query instead of creating.
+        End defaults to one hour after start (one day for all-day events).
+        Omit calendar_id to use the Etar default or only writable visible calendar. If there are multiple and no default, ask the user to choose.
+        Update/delete require event_id from query; update only supplied fields. Recurring events and exceptions cannot be modified or deleted.
+        Query uses begin/end or range (today/week/month), optionally calendar_id and title keyword.
+        Times are ISO-8601 date/date-time or epoch milliseconds; local times use the device timezone '${ZoneId.systemDefault()}'.
+        Reads need calendar read permission; writes require read/write permission and approval.
+        A read result never creates an event. Report a write as successful only if its result has success=true.
     """.trimIndent().replace("\n", " "),
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
-                put("action", calendarActionSchema("list", "query"))
-                put("calendar_id", calendarField("integer", "Calendar ID from list; optional filter."))
-                put("begin", buildJsonObject {
-                    put("type", "string")
-                    put(
-                        "description",
-                        "Start time (inclusive). Accepts an ISO-8601 date 'yyyy-MM-dd', a local " +
-                            "date-time 'yyyy-MM-ddTHH:mm:ss', an offset date-time, or epoch milliseconds. " +
-                            "When provided, 'range' is ignored."
-                    )
-                })
-                put("end", buildJsonObject {
-                    put("type", "string")
-                    put(
-                        "description",
-                        "End time (exclusive), same formats as 'begin'. Defaults to the end of the selected range or day."
-                    )
-                })
-                put("range", buildJsonObject {
-                    put("type", "string")
-                    put(
-                        "enum",
-                        buildJsonArray {
-                            add("today")
-                            add("week")
-                            add("month")
-                        }
-                    )
-                    put(
-                        "description",
-                        "Convenience preset, used only when 'begin' is omitted: today, week, or month. Default today."
-                    )
-                })
-                put("query", buildJsonObject {
-                    put("type", "string")
-                    put("description", "Optional keyword to filter events by title (case-insensitive substring match).")
-                })
-                put("limit", buildJsonObject {
-                    put("type", "integer")
-                    put("description", "Maximum number of events to return. Default 20.")
-                })
-            }
-        )
-    },
-    execute = { args ->
-        if (!hasCalendarReadPermission(context)) {
-            val payload = buildJsonObject {
-                put("error", "NO_PERMISSION")
-                put(
-                    "message",
-                    "Calendar read permission is not granted. Please ask the user to enable " +
-                        "the calendar permission in the assistant's local tools settings."
-                )
-            }
-            return@Tool listOf(UIMessagePart.Text(payload.toString()))
-        }
-
-        val params = args.jsonObject
-        when (params.calendarString("action") ?: "query") {
-            "list" -> return@Tool listDeviceCalendars(context)
-            "query" -> Unit
-            else -> return@Tool calendarError("INVALID_ACTION", "Use list or query.")
-        }
-        val calendarId = params.calendarString("calendar_id")?.toLongOrNull()
-        if (params.containsKey("calendar_id") && (calendarId == null || calendarId <= 0)) {
-            return@Tool calendarError("INVALID_CALENDAR", "calendar_id must be a positive integer.")
-        }
-        val limit = params["limit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.coerceIn(1, 100) ?: 20
-        val query = params["query"]?.jsonPrimitive?.contentOrNull
-
-        val now = ZonedDateTime.now()
-        val zone = now.zone
-        val beginRaw = params["begin"]?.jsonPrimitive?.contentOrNull
-        val endRaw = params["end"]?.jsonPrimitive?.contentOrNull
-        val rangePreset = params["range"]?.jsonPrimitive?.contentOrNull ?: "today"
-
-        val startTime: ZonedDateTime
-        val endTime: ZonedDateTime
-        try {
-            startTime = if (beginRaw != null) {
-                parseCalendarTime(beginRaw, zone)
-            } else when (rangePreset) {
-                "week" -> now.toLocalDate().atStartOfDay(zone).minusDays(now.dayOfWeek.value.toLong() - 1)
-                "month" -> now.toLocalDate().withDayOfMonth(1).atStartOfDay(zone)
-                else -> now.toLocalDate().atStartOfDay(zone)
-            }
-            endTime = if (endRaw != null) {
-                parseCalendarTime(endRaw, zone)
-            } else if (beginRaw != null) {
-                startTime.toLocalDate().plusDays(1).atStartOfDay(zone)
-            } else when (rangePreset) {
-                "week" -> startTime.plusDays(7)
-                "month" -> startTime.plusMonths(1)
-                else -> now.toLocalDate().plusDays(1).atStartOfDay(zone)
-            }
-        } catch (e: Exception) {
-            val payload = buildJsonObject {
-                put("error", "INVALID_TIME")
-                put("message", e.message ?: "Invalid time format for begin/end.")
-            }
-            return@Tool listOf(UIMessagePart.Text(payload.toString()))
-        }
-
-        if (!startTime.isBefore(endTime)) {
-            val payload = buildJsonObject {
-                put("error", "INVALID_RANGE")
-                put("message", "begin must be earlier than end.")
-            }
-            return@Tool listOf(UIMessagePart.Text(payload.toString()))
-        }
-
-        val startMs = startTime.toInstant().toEpochMilli()
-        val endMs = endTime.toInstant().toEpochMilli()
-
-        val projection = arrayOf(
-            CalendarContract.Instances.EVENT_ID,
-            CalendarContract.Instances.TITLE,
-            CalendarContract.Instances.DESCRIPTION,
-            CalendarContract.Instances.EVENT_LOCATION,
-            CalendarContract.Instances.BEGIN,
-            CalendarContract.Instances.END,
-            CalendarContract.Instances.ALL_DAY,
-            CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
-            CalendarContract.Instances.CALENDAR_ID,
-        )
-
-        val clauses = mutableListOf<String>()
-        val arguments = mutableListOf<String>()
-        if (query != null) {
-            clauses += "${CalendarContract.Instances.TITLE} LIKE ?"
-            arguments += "%$query%"
-        }
-        if (calendarId != null) {
-            clauses += "${CalendarContract.Instances.CALENDAR_ID} = ?"
-            arguments += calendarId.toString()
-        }
-        val selection = clauses.takeIf { it.isNotEmpty() }?.joinToString(" AND ")
-        val selectionArgs = arguments.takeIf { it.isNotEmpty() }?.toTypedArray()
-
-        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
-            .appendPath(startMs.toString())
-            .appendPath(endMs.toString())
-            .build()
-
-        val events = buildJsonArray {
-            context.contentResolver.query(
-                uri,
-                projection,
-                selection,
-                selectionArgs,
-                "${CalendarContract.Instances.BEGIN} ASC"
-            )?.use { cursor ->
-                var count = 0
-                while (cursor.moveToNext() && count < limit) {
-                    add(buildJsonObject {
-                        put("id", cursor.getLong(0))
-                        put("title", cursor.getString(1) ?: "")
-                        put("description", cursor.getString(2) ?: "")
-                        put("location", cursor.getString(3) ?: "")
-                        val dtStart = cursor.getLong(4)
-                        val dtEnd = cursor.getLong(5)
-                        val allDay = cursor.getInt(6) == 1
-                        if (allDay) {
-                            put("start", Instant.ofEpochMilli(dtStart).atZone(ZoneOffset.UTC).toLocalDate().toString())
-                            put(
-                                "end",
-                                if (dtEnd > 0) {
-                                    Instant.ofEpochMilli(dtEnd).atZone(ZoneOffset.UTC).toLocalDate().toString()
-                                } else {
-                                    ""
-                                }
-                            )
-                        } else {
-                            put("start", Instant.ofEpochMilli(dtStart).atZone(zone).withNano(0).toString())
-                            put(
-                                "end",
-                                if (dtEnd > 0) {
-                                    Instant.ofEpochMilli(dtEnd).atZone(zone).withNano(0).toString()
-                                } else {
-                                    ""
-                                }
-                            )
-                        }
-                        put("all_day", allDay)
-                        put("calendar", cursor.getString(7) ?: "")
-                        put("calendar_id", cursor.getLong(8))
-                    })
-                    count++
-                }
-            }
-        }
-
-        val payload = buildJsonObject {
-            put("range_start", startTime.withNano(0).toString())
-            put("range_end", endTime.withNano(0).toString())
-            put("count", events.size)
-            put("events", events)
-        }
-        listOf(UIMessagePart.Text(payload.toString()))
-    }
-)
-
-internal fun buildCalendarManageTool(context: Context): Tool = Tool(
-    name = "calendar_manage",
-    description = """
-        Create, update or delete a non-recurring device calendar event. Create requires title and start; end defaults to one hour (one day for all-day events). Optional calendar_id selects the destination; otherwise use the Etar default or the only writable visible calendar. If multiple candidates and no default, ask the user before retrying with an explicit ID. Update/delete require an event_id from calendar_query; update only supplied fields. Query the event first. Recurring events and exceptions cannot be updated or deleted by this tool.
-        The device timezone is '${ZoneId.systemDefault()}' (UTC offset ${OffsetDateTime.now().offset});
-        times without an explicit offset are interpreted in this timezone.
-        Requires the 'Calendar' permission; if it is not granted, an error is returned and the
-        permission request is triggered automatically.
-    """.trimIndent().replace("\n", " "),
-    needsApproval = { true },
-    parameters = {
-        InputSchema.Obj(
-            properties = buildJsonObject {
-                put("action", calendarActionSchema("create", "update", "delete"))
+                put("action", calendarActionSchema("list", "query", "create", "update", "delete"))
+                put("calendar_id", calendarField("integer", "Query filter or optional writable destination for create."))
                 put("event_id", calendarField("integer", "Existing event ID for update/delete."))
-                put("calendar_id", calendarField("integer", "Writable calendar ID for create; omit for Etar default or sole writable visible calendar. Not supported for update/delete."))
-                put("title", buildJsonObject {
-                    put("type", "string")
-                    put("description", "Event title.")
-                })
-                put("description", buildJsonObject {
-                    put("type", "string")
-                    put("description", "Event description or notes.")
-                })
-                put("location", buildJsonObject {
-                    put("type", "string")
-                    put("description", "Event location.")
-                })
-                put("start", buildJsonObject {
-                    put("type", "string")
-                    put(
-                        "description",
-                        "Start time. Accepts an ISO-8601 date 'yyyy-MM-dd', a local " +
-                            "date-time 'yyyy-MM-ddTHH:mm:ss', an offset date-time, or epoch milliseconds."
-                    )
-                })
-                put("end", buildJsonObject {
-                    put("type", "string")
-                    put(
-                        "description",
-                        "End time, same formats as 'start'. Defaults to 1 hour after start."
-                    )
-                })
-                put("all_day", buildJsonObject {
-                    put("type", "boolean")
-                    put("description", "Whether this is an all-day event. Default false.")
-                })
+                put("begin", calendarField("string", "Query start inclusive, ISO-8601."))
+                put("end", calendarField("string", "Query end exclusive or event end time, ISO-8601."))
+                put("range", calendarActionSchema("today", "week", "month"))
+                put("query", calendarField("string", "Title keyword for query."))
+                put("limit", calendarField("integer", "Maximum query results; default 20, maximum 100."))
+                put("title", calendarField("string", "Event title, required for create."))
+                put("description", calendarField("string", "Event notes."))
+                put("location", calendarField("string", "Event location."))
+                put("start", calendarField("string", "Event start time, required for create, ISO-8601."))
+                put("all_day", calendarField("boolean", "All-day event."))
             },
-            required = listOf("action")
+            required = listOf("action"),
         )
     },
+    needsApproval = ::scheduleNeedsApproval,
     execute = { args ->
-        if (!hasCalendarWritePermission(context)) {
-            val payload = buildJsonObject {
-                put("error", "NO_PERMISSION")
-                put(
-                    "message",
-                    "Calendar write permission is not granted. Please ask the user to enable " +
-                        "the calendar permission in the assistant's local tools settings."
-                )
-            }
-            return@Tool listOf(UIMessagePart.Text(payload.toString()))
+        val params = args as? JsonObject
+            ?: return@Tool calendarError("INVALID_ARGUMENT", "Expected an object.")
+        if (!validCalendarArguments(params)) {
+            return@Tool calendarError("INVALID_ARGUMENT", "Specify a valid action and only its applicable fields.")
         }
-
-        val params = args.jsonObject
-        when (params.calendarString("action")) {
-            "update", "delete" -> return@Tool modifyExistingEvent(context, params)
-            "create" -> Unit
-            else -> return@Tool calendarError("INVALID_ACTION", "Use create, update or delete.")
+        when (scheduleAction(params)) {
+            "list", "query" -> queryCalendar(context, params)
+            "create", "update", "delete" -> manageCalendar(context, params)
+            else -> calendarError("INVALID_ACTION", "Specify list, query, create, update or delete.")
         }
-        if (params.containsKey("event_id")) return@Tool calendarError("INVALID_ARGUMENT", "event_id is not used for create.")
-        val title = params["title"]?.jsonPrimitive?.contentOrNull
-        val startRaw = params["start"]?.jsonPrimitive?.contentOrNull
-        val endRaw = params["end"]?.jsonPrimitive?.contentOrNull
-        val allDay = params["all_day"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
+    },
+)
 
-        if (title.isNullOrBlank() || startRaw.isNullOrBlank()) {
-            val payload = buildJsonObject {
-                put("error", "MISSING_REQUIRED")
-                put("message", "Both 'title' and 'start' are required.")
-            }
-            return@Tool listOf(UIMessagePart.Text(payload.toString()))
+private fun queryCalendar(context: Context, params: JsonObject): List<UIMessagePart> {
+    if (!hasCalendarReadPermission(context)) {
+        val payload = buildJsonObject {
+            put("error", "NO_PERMISSION")
+            put(
+                "message",
+                "Calendar read permission is not granted. Please ask the user to enable " +
+                    "the calendar permission in the assistant's local tools settings."
+            )
         }
+        return listOf(UIMessagePart.Text(payload.toString()))
+    }
 
-        val zone = ZoneId.systemDefault()
-        val startTime: ZonedDateTime
-        val endTime: ZonedDateTime
-        try {
-            startTime = parseCalendarTime(startRaw, zone)
-            endTime = if (endRaw != null) {
-                parseCalendarTime(endRaw, zone)
-            } else if (allDay) {
-                startTime.toLocalDate().plusDays(1).atStartOfDay(zone)
-            } else {
-                startTime.plusHours(1)
-            }
-        } catch (e: Exception) {
-            val payload = buildJsonObject {
-                put("error", "INVALID_TIME")
-                put("message", e.message ?: "Invalid time format.")
-            }
-            return@Tool listOf(UIMessagePart.Text(payload.toString()))
+    when (scheduleAction(params)) {
+        "list" -> return listDeviceCalendars(context)
+        "query" -> Unit
+        else -> return calendarError("INVALID_ACTION", "Use list or query.")
+    }
+    val calendarId = params.calendarString("calendar_id")?.toLongOrNull()
+    if (params.containsKey("calendar_id") && (calendarId == null || calendarId <= 0)) {
+        return calendarError("INVALID_CALENDAR", "calendar_id must be a positive integer.")
+    }
+    val limit = params["limit"]?.jsonPrimitive?.contentOrNull?.toIntOrNull()?.coerceIn(1, 100) ?: 20
+    val query = params["query"]?.jsonPrimitive?.contentOrNull
+
+    val now = ZonedDateTime.now()
+    val zone = now.zone
+    val beginRaw = params["begin"]?.jsonPrimitive?.contentOrNull
+    val endRaw = params["end"]?.jsonPrimitive?.contentOrNull
+    val rangePreset = params["range"]?.jsonPrimitive?.contentOrNull ?: "today"
+
+    val startTime: ZonedDateTime
+    val endTime: ZonedDateTime
+    try {
+        startTime = if (beginRaw != null) {
+            parseCalendarTime(beginRaw, zone)
+        } else when (rangePreset) {
+            "week" -> now.toLocalDate().atStartOfDay(zone).minusDays(now.dayOfWeek.value.toLong() - 1)
+            "month" -> now.toLocalDate().withDayOfMonth(1).atStartOfDay(zone)
+            else -> now.toLocalDate().atStartOfDay(zone)
         }
+        endTime = if (endRaw != null) {
+            parseCalendarTime(endRaw, zone)
+        } else if (beginRaw != null) {
+            startTime.toLocalDate().plusDays(1).atStartOfDay(zone)
+        } else when (rangePreset) {
+            "week" -> startTime.plusDays(7)
+            "month" -> startTime.plusMonths(1)
+            else -> now.toLocalDate().plusDays(1).atStartOfDay(zone)
+        }
+    } catch (e: Exception) {
+        val payload = buildJsonObject {
+            put("error", "INVALID_TIME")
+            put("message", e.message ?: "Invalid time format for begin/end.")
+        }
+        return listOf(UIMessagePart.Text(payload.toString()))
+    }
 
-        if (!startTime.isBefore(endTime)) {
+    if (!startTime.isBefore(endTime)) {
+        val payload = buildJsonObject {
+            put("error", "INVALID_RANGE")
+            put("message", "begin must be earlier than end.")
+        }
+        return listOf(UIMessagePart.Text(payload.toString()))
+    }
+
+    val startMs = startTime.toInstant().toEpochMilli()
+    val endMs = endTime.toInstant().toEpochMilli()
+
+    val projection = arrayOf(
+        CalendarContract.Instances.EVENT_ID,
+        CalendarContract.Instances.TITLE,
+        CalendarContract.Instances.DESCRIPTION,
+        CalendarContract.Instances.EVENT_LOCATION,
+        CalendarContract.Instances.BEGIN,
+        CalendarContract.Instances.END,
+        CalendarContract.Instances.ALL_DAY,
+        CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
+        CalendarContract.Instances.CALENDAR_ID,
+    )
+
+    val clauses = mutableListOf<String>()
+    val arguments = mutableListOf<String>()
+    if (query != null) {
+        clauses += "${CalendarContract.Instances.TITLE} LIKE ?"
+        arguments += "%$query%"
+    }
+    if (calendarId != null) {
+        clauses += "${CalendarContract.Instances.CALENDAR_ID} = ?"
+        arguments += calendarId.toString()
+    }
+    val selection = clauses.takeIf { it.isNotEmpty() }?.joinToString(" AND ")
+    val selectionArgs = arguments.takeIf { it.isNotEmpty() }?.toTypedArray()
+
+    val uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
+        .appendPath(startMs.toString())
+        .appendPath(endMs.toString())
+        .build()
+
+    val events = buildJsonArray {
+        context.contentResolver.query(
+            uri,
+            projection,
+            selection,
+            selectionArgs,
+            "${CalendarContract.Instances.BEGIN} ASC"
+        )?.use { cursor ->
+            var count = 0
+            while (cursor.moveToNext() && count < limit) {
+                add(buildJsonObject {
+                    put("event_id", cursor.getLong(0))
+                    put("title", cursor.getString(1) ?: "")
+                    put("description", cursor.getString(2) ?: "")
+                    put("location", cursor.getString(3) ?: "")
+                    val dtStart = cursor.getLong(4)
+                    val dtEnd = cursor.getLong(5)
+                    val allDay = cursor.getInt(6) == 1
+                    if (allDay) {
+                        put("start", Instant.ofEpochMilli(dtStart).atZone(ZoneOffset.UTC).toLocalDate().toString())
+                        put(
+                            "end",
+                            if (dtEnd > 0) {
+                                Instant.ofEpochMilli(dtEnd).atZone(ZoneOffset.UTC).toLocalDate().toString()
+                            } else {
+                                ""
+                            }
+                        )
+                    } else {
+                        put("start", Instant.ofEpochMilli(dtStart).atZone(zone).withNano(0).toString())
+                        put(
+                            "end",
+                            if (dtEnd > 0) {
+                                Instant.ofEpochMilli(dtEnd).atZone(zone).withNano(0).toString()
+                            } else {
+                                ""
+                            }
+                        )
+                    }
+                    put("all_day", allDay)
+                    put("calendar", cursor.getString(7) ?: "")
+                    put("calendar_id", cursor.getLong(8))
+                })
+                count++
+            }
+        }
+    }
+
+    val payload = buildJsonObject {
+        put("action", "query")
+        put("read_only", true)
+        put("range_start", startTime.withNano(0).toString())
+        put("range_end", endTime.withNano(0).toString())
+        put("count", events.size)
+        put("events", events)
+    }
+    return listOf(UIMessagePart.Text(payload.toString()))
+}
+
+private fun manageCalendar(context: Context, params: JsonObject): List<UIMessagePart> {
+    if (!hasCalendarWritePermission(context)) {
+        val payload = buildJsonObject {
+            put("error", "NO_PERMISSION")
+            put(
+                "message",
+                "Calendar write permission is not granted. Please ask the user to enable " +
+                    "the calendar permission in the assistant's local tools settings."
+            )
+        }
+        return listOf(UIMessagePart.Text(payload.toString()))
+    }
+
+    when (params.calendarString("action")) {
+        "update", "delete" -> return modifyExistingEvent(context, params)
+        "create" -> Unit
+        else -> return calendarError("INVALID_ACTION", "Use create, update or delete.")
+    }
+    if (params.containsKey("event_id")) return calendarError("INVALID_ARGUMENT", "event_id is not used for create.")
+    val title = params["title"]?.jsonPrimitive?.contentOrNull
+    val startRaw = params["start"]?.jsonPrimitive?.contentOrNull
+    val endRaw = params["end"]?.jsonPrimitive?.contentOrNull
+    val allDay = params["all_day"]?.jsonPrimitive?.contentOrNull?.toBooleanStrictOrNull() ?: false
+
+    if (title.isNullOrBlank() || startRaw.isNullOrBlank()) {
+        val payload = buildJsonObject {
+            put("error", "MISSING_REQUIRED")
+            put("message", "Both 'title' and 'start' are required.")
+        }
+        return listOf(UIMessagePart.Text(payload.toString()))
+    }
+
+    val zone = ZoneId.systemDefault()
+    val startTime: ZonedDateTime
+    val endTime: ZonedDateTime
+    try {
+        startTime = parseCalendarTime(startRaw, zone)
+        endTime = if (endRaw != null) {
+            parseCalendarTime(endRaw, zone)
+        } else if (allDay) {
+            startTime.toLocalDate().plusDays(1).atStartOfDay(zone)
+        } else {
+            startTime.plusHours(1)
+        }
+    } catch (e: Exception) {
+        val payload = buildJsonObject {
+            put("error", "INVALID_TIME")
+            put("message", e.message ?: "Invalid time format.")
+        }
+        return listOf(UIMessagePart.Text(payload.toString()))
+    }
+
+    if (!startTime.isBefore(endTime)) {
+        val payload = buildJsonObject {
+            put("error", "INVALID_RANGE")
+            put("message", "end must be later than start.")
+        }
+        return listOf(UIMessagePart.Text(payload.toString()))
+    }
+
+    val description = params["description"]?.jsonPrimitive?.contentOrNull ?: ""
+    val location = params["location"]?.jsonPrimitive?.contentOrNull ?: ""
+
+    val eventStartMillis: Long
+    val eventEndMillis: Long
+    val eventTimeZone: String
+    if (allDay) {
+        val startDate = startTime.toLocalDate()
+        val endDate = endTime.toLocalDate()
+        if (!startDate.isBefore(endDate)) {
             val payload = buildJsonObject {
                 put("error", "INVALID_RANGE")
-                put("message", "end must be later than start.")
+                put("message", "all-day event end date must be later than start date.")
             }
-            return@Tool listOf(UIMessagePart.Text(payload.toString()))
+            return listOf(UIMessagePart.Text(payload.toString()))
         }
-
-        val description = params["description"]?.jsonPrimitive?.contentOrNull ?: ""
-        val location = params["location"]?.jsonPrimitive?.contentOrNull ?: ""
-
-        val eventStartMillis: Long
-        val eventEndMillis: Long
-        val eventTimeZone: String
-        if (allDay) {
-            val startDate = startTime.toLocalDate()
-            val endDate = endTime.toLocalDate()
-            if (!startDate.isBefore(endDate)) {
-                val payload = buildJsonObject {
-                    put("error", "INVALID_RANGE")
-                    put("message", "all-day event end date must be later than start date.")
-                }
-                return@Tool listOf(UIMessagePart.Text(payload.toString()))
-            }
-            eventStartMillis = startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-            eventEndMillis = endDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
-            eventTimeZone = "UTC"
-        } else {
-            eventStartMillis = startTime.toInstant().toEpochMilli()
-            eventEndMillis = endTime.toInstant().toEpochMilli()
-            eventTimeZone = zone.id
-        }
-
-        val requestedCalendar = params.calendarString("calendar_id")?.toLongOrNull()
-        if (params.containsKey("calendar_id") && (requestedCalendar == null || requestedCalendar <= 0 || !isWritableCalendar(context, requestedCalendar))) {
-            return@Tool calendarError("INVALID_CALENDAR", "Choose a writable calendar ID from calendar_query (action=list).")
-        }
-        val calendarId = requestedCalendar ?: run {
-            val candidates = writableVisibleCalendarIds(context)
-            val preferred = readEtarDefaultTarget(context, "calendar")
-            resolveDefaultTarget(candidates, preferred) ?: return@Tool if (candidates.isEmpty()) {
-                calendarError("NO_CALENDAR", "No writable visible calendar. Add or enable one in calendar settings.")
-            } else {
-                calendarError("CHOOSE_CALENDAR", "No default calendar is set. List calendars using calendar_query (action=list), ask the user to choose, then retry with calendar_id.")
-            }
-        }
-
-        val values = ContentValues().apply {
-            put(CalendarContract.Events.CALENDAR_ID, calendarId)
-            put(CalendarContract.Events.TITLE, title)
-            put(CalendarContract.Events.DESCRIPTION, description)
-            put(CalendarContract.Events.EVENT_LOCATION, location)
-            put(CalendarContract.Events.DTSTART, eventStartMillis)
-            put(CalendarContract.Events.DTEND, eventEndMillis)
-            put(CalendarContract.Events.EVENT_TIMEZONE, eventTimeZone)
-            if (allDay) {
-                put(CalendarContract.Events.ALL_DAY, 1)
-            }
-        }
-
-        val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
-        if (uri == null) {
-            val payload = buildJsonObject {
-                put("error", "INSERT_FAILED")
-                put("message", "Failed to insert calendar event.")
-            }
-            return@Tool listOf(UIMessagePart.Text(payload.toString()))
-        }
-
-        val eventId = ContentUris.parseId(uri)
-        val payload = buildJsonObject {
-            put("success", true)
-            put("event_id", eventId)
-            put("calendar_id", calendarId)
-            put("title", title)
-            put("start", startTime.withNano(0).toString())
-            put("end", endTime.withNano(0).toString())
-            put("all_day", allDay)
-            put("location", location)
-        }
-        listOf(UIMessagePart.Text(payload.toString()))
+        eventStartMillis = startDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        eventEndMillis = endDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        eventTimeZone = "UTC"
+    } else {
+        eventStartMillis = startTime.toInstant().toEpochMilli()
+        eventEndMillis = endTime.toInstant().toEpochMilli()
+        eventTimeZone = zone.id
     }
-)
+
+    val requestedCalendar = params.calendarString("calendar_id")?.toLongOrNull()
+    if (params.containsKey("calendar_id") && (requestedCalendar == null || requestedCalendar <= 0 || !isWritableCalendar(context, requestedCalendar))) {
+        return calendarError("INVALID_CALENDAR", "Choose a writable calendar ID from calendar (action=list).")
+    }
+    val calendarId = requestedCalendar ?: run {
+        val candidates = writableVisibleCalendarIds(context)
+        val preferred = readEtarDefaultTarget(context, "calendar")
+        resolveDefaultTarget(candidates, preferred) ?: return if (candidates.isEmpty()) {
+            calendarError("NO_CALENDAR", "No writable visible calendar. Add or enable one in calendar settings.")
+        } else {
+            calendarError("CHOOSE_CALENDAR", "No default calendar is set. List calendars using calendar (action=list), ask the user to choose, then retry with calendar_id.")
+        }
+    }
+
+    val values = ContentValues().apply {
+        put(CalendarContract.Events.CALENDAR_ID, calendarId)
+        put(CalendarContract.Events.TITLE, title)
+        put(CalendarContract.Events.DESCRIPTION, description)
+        put(CalendarContract.Events.EVENT_LOCATION, location)
+        put(CalendarContract.Events.DTSTART, eventStartMillis)
+        put(CalendarContract.Events.DTEND, eventEndMillis)
+        put(CalendarContract.Events.EVENT_TIMEZONE, eventTimeZone)
+        if (allDay) {
+            put(CalendarContract.Events.ALL_DAY, 1)
+        }
+    }
+
+    val uri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
+    if (uri == null) {
+        val payload = buildJsonObject {
+            put("error", "INSERT_FAILED")
+            put("message", "Failed to insert calendar event.")
+        }
+        return listOf(UIMessagePart.Text(payload.toString()))
+    }
+
+    val eventId = ContentUris.parseId(uri)
+    val payload = buildJsonObject {
+        put("success", true)
+        put("action", "create")
+        put("event_id", eventId)
+        put("calendar_id", calendarId)
+        put("title", title)
+        put("start", startTime.withNano(0).toString())
+        put("end", endTime.withNano(0).toString())
+        put("all_day", allDay)
+        put("location", location)
+    }
+    return listOf(UIMessagePart.Text(payload.toString()))
+}
 
 private fun hasCalendarReadPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
@@ -511,6 +449,8 @@ private fun listDeviceCalendars(context: Context): List<UIMessagePart> {
         }
     }
     return listOf(UIMessagePart.Text(buildJsonObject {
+        put("action", "list")
+        put("read_only", true)
         put("calendars", calendars)
         put("count", calendars.size)
     }.toString()))
@@ -535,7 +475,7 @@ private data class ExistingCalendarEvent(
 private fun modifyExistingEvent(context: Context, params: JsonObject): List<UIMessagePart> {
     val action = params.calendarString("action")
     val eventId = params.calendarString("event_id")?.toLongOrNull()
-        ?.takeIf { it > 0 } ?: return calendarError("INVALID_EVENT", "A positive event_id from calendar_query is required.")
+        ?.takeIf { it > 0 } ?: return calendarError("INVALID_EVENT", "A positive event_id from calendar (action=query) is required.")
     if (params.containsKey("calendar_id")) {
         return calendarError("INVALID_ARGUMENT", "Changing an event's calendar is not supported.")
     }

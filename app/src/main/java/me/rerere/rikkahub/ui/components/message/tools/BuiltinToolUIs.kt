@@ -546,6 +546,38 @@ object GetScreenTimeToolUI : ToolUIRenderer {
     }
 }
 
+// Previous renderer names remain available for saved conversation steps.
+object CalendarToolUI : ToolUIRenderer {
+    override val toolName: String = "calendar"
+
+    private fun renderer(context: ToolUIContext): ToolUIRenderer =
+        if (context.arguments.getStringContent("action") in setOf("list", "query")) CalendarQueryToolUI
+        else CalendarManageToolUI
+
+    override fun icon(context: ToolUIContext): ImageVector = renderer(context).icon(context)
+
+    @Composable
+    override fun title(context: ToolUIContext): String = renderer(context).title(context)
+
+    override fun hasSummary(context: ToolUIContext): Boolean = renderer(context).hasSummary(context)
+
+    @Composable
+    override fun Summary(context: ToolUIContext) = renderer(context).Summary(context)
+}
+
+object TaskToolUI : ToolUIRenderer {
+    override val toolName: String = "task"
+
+    private fun renderer(context: ToolUIContext): ToolUIRenderer =
+        if (context.arguments.getStringContent("action") in setOf("list", "query")) TaskQueryToolUI
+        else TaskManageToolUI
+
+    override fun icon(context: ToolUIContext): ImageVector = renderer(context).icon(context)
+
+    @Composable
+    override fun title(context: ToolUIContext): String = renderer(context).title(context)
+}
+
 object CalendarQueryToolUI : ToolUIRenderer {
     override val toolName: String = "calendar_query"
 
@@ -612,7 +644,7 @@ object CalendarManageToolUI : ToolUIRenderer {
             stringResource(R.string.chat_message_tool_calendar_create, context.arguments.getStringContent("title") ?: "")
         } else {
             stringResource(R.string.chat_message_tool_call_generic,
-                toolName + ": " + (context.arguments.getStringContent("action") ?: ""))
+                context.tool.toolName + ": " + (context.arguments.getStringContent("action") ?: ""))
         }
 }
 

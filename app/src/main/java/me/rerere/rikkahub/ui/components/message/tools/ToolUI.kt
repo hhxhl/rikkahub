@@ -99,6 +99,8 @@ object ToolUIRegistry {
         ClipboardToolUI,
         TextToSpeechToolUI,
         GetScreenTimeToolUI,
+        CalendarToolUI,
+        TaskToolUI,
         CalendarQueryToolUI,
         CalendarCreateToolUI,
         CalendarManageToolUI,

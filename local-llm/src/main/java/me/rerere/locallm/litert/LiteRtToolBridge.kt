@@ -43,33 +43,36 @@ private const val TAG = "LiteRtToolDeclaration"
  */
 internal fun localToolDescription(name: String, cloudDescription: String): String = when (name) {
     "search_web" ->
-        "Search the web for current news, latest releases and facts that need verification. " +
-            "Use the actual returned titles and URLs. Never invent sources or search results."
+        "Search the web for current facts and news. Use returned titles/URLs; never invent results."
     "scrape_web" ->
-        "Read a web page at the supplied URL to verify details or retrieve page content."
+        "Read a web page from its URL."
     "get_time_info" ->
         "Get the current device date, local time and timezone. Use for questions about now."
-    "calendar_query" ->
-        "Read only: list calendars or query events. ISO-8601 begin/end; default today."
-    "calendar_manage" ->
-        "Create event: title+start. ISO-8601 local; end optional. Update/delete: queried event_id; no recurring edits. Omit calendar_id for default or sole calendar."
-    "task_query" ->
-        "Read only: list lists or query tasks. ISO-8601 begin/end; no range includes undated."
-    "task_manage" ->
-        "Create task: title. Other actions: queried task_id. Omit list_id for default or sole list. ISO-8601 local; empty dates/reminder clear. Priority 0-9."
+    "calendar" ->
+        "Events: create(title,start); list calendars; query(begin/end/range); update/delete(event_id). ISO-8601. Omit calendar_id for default. Write OK only on success=true."
+    "task" ->
+        "Tasks: create(title); list lists; query; update/delete/complete/reopen(task_id). ISO-8601. Omit list_id for default. Write OK only on success=true."
     else -> cloudDescription
 }
 
 /**
- * Only compact the known calendar/task parameters. Preserve all schema constraints,
+ * Compact known calendar/task parameters and the common web search keyword description.
+ * Preserve all schema constraints,
  * unknown/new fields and the original tool schema used by other providers.
  */
 internal fun localToolProperties(name: String, properties: JsonObject): JsonObject {
+    // The common search keyword description is unusually long. Do not change
+    // custom search provider descriptions or other search fields.
+    if (name == "search_web") {
+        val query = properties["query"] as? JsonObject ?: return properties
+        val description = query["description"] as? JsonPrimitive ?: return properties
+        if (!description.content.startsWith("Concise search keywords, not a full sentence.")) return properties
+        return JsonObject(properties + ("query" to JsonObject(query +
+            ("description" to JsonPrimitive("Concise keywords in source language; keep names/errors verbatim.")))))
+    }
     val known = when (name) {
-        "calendar_query" -> setOf("action", "calendar_id", "begin", "end", "range", "query", "limit")
-        "calendar_manage" -> setOf("action", "event_id", "calendar_id", "title", "description", "location", "start", "end", "all_day")
-        "task_query" -> setOf("action", "list_id", "task_id", "status", "query", "range", "begin", "end", "limit")
-        "task_manage" -> setOf("action", "task_id", "list_id", "title", "description", "start", "due", "all_day", "priority", "reminder")
+        "calendar" -> setOf("action", "calendar_id", "event_id", "begin", "end", "range", "query", "limit", "title", "description", "location", "start", "all_day")
+        "task" -> setOf("action", "list_id", "task_id", "status", "query", "range", "begin", "end", "limit", "title", "description", "start", "due", "all_day", "priority", "reminder")
         else -> return properties
     }
     return buildJsonObject {
@@ -86,6 +89,8 @@ internal fun localToolProperties(name: String, properties: JsonObject): JsonObje
                 val hint = when (key) {
                     "query" -> "Title keyword"
                     "reminder" -> "Absolute time"
+                    "priority" -> "0-9"
+                    "due" -> "Empty clears"
                     else -> null
                 }
                 hint?.let { put("description", it) }

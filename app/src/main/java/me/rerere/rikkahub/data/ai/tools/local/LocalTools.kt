@@ -30,12 +30,9 @@ class LocalTools(
 
     val screenTimeTool by lazy { buildScreenTimeTool(context, eventBus) }
 
-    val calendarQueryTool by lazy { buildCalendarQueryTool(context) }
+    val calendarTool by lazy { buildCalendarTool(context) }
 
-    val calendarManageTool by lazy { buildCalendarManageTool(context) }
-
-    val taskQueryTool by lazy { buildTaskQueryTool(context) }
-    val taskManageTool by lazy { buildTaskManageTool(context) }
+    val taskTool by lazy { buildTaskTool(context) }
 
     val chartDisplayTool by lazy { buildChartDisplayTool() }
 
@@ -84,11 +81,9 @@ class LocalTools(
             tools.add(screenTimeTool)
         }
         if (options.contains(LocalToolOption.Calendar)) {
-            tools.add(calendarQueryTool)
-            tools.add(calendarManageTool)
+            tools.add(calendarTool)
             if (isTaskProviderAvailable(context)) {
-                tools.add(taskQueryTool)
-                tools.add(taskManageTool)
+                tools.add(taskTool)
             }
         }
         if (options.contains(LocalToolOption.ChartDisplay)) {

@@ -112,32 +112,27 @@ class LiteRtToolDeclarationTest {
             description = "Full online description for $name.",
             schema = InputSchema.Obj(
                 properties = properties,
-                required = if (name.endsWith("_manage")) listOf("action") else emptyList(),
+                required = listOf("action"),
             ),
         )
     }
 
     private fun calendarTaskTools(): List<Tool> = listOf(
-        calendarTaskTool("calendar_query",
-            mapOf("action" to "string", "calendar_id" to "integer", "begin" to "string",
-                "end" to "string", "range" to "string", "query" to "string", "limit" to "integer"),
-            mapOf("action" to listOf("list", "query"), "range" to listOf("today", "week", "month"))),
-        calendarTaskTool("calendar_manage",
-            mapOf("action" to "string", "event_id" to "integer", "calendar_id" to "integer",
-                "title" to "string", "description" to "string", "location" to "string",
-                "start" to "string", "end" to "string", "all_day" to "boolean"),
-            mapOf("action" to listOf("create", "update", "delete"))),
-        calendarTaskTool("task_query",
+        calendarTaskTool("calendar",
+            mapOf("action" to "string", "calendar_id" to "integer", "event_id" to "integer",
+                "begin" to "string", "end" to "string", "range" to "string", "query" to "string",
+                "limit" to "integer", "title" to "string", "description" to "string",
+                "location" to "string", "start" to "string", "all_day" to "boolean"),
+            mapOf("action" to listOf("list", "query", "create", "update", "delete"),
+                "range" to listOf("today", "week", "month"))),
+        calendarTaskTool("task",
             mapOf("action" to "string", "list_id" to "integer", "task_id" to "integer",
                 "status" to "string", "query" to "string", "range" to "string",
-                "begin" to "string", "end" to "string", "limit" to "integer"),
-            mapOf("action" to listOf("list", "query"), "status" to listOf("all", "pending", "completed"),
-                "range" to listOf("today", "week", "month", "undated"))),
-        calendarTaskTool("task_manage",
-            mapOf("action" to "string", "task_id" to "integer", "list_id" to "integer",
+                "begin" to "string", "end" to "string", "limit" to "integer",
                 "title" to "string", "description" to "string", "start" to "string",
                 "due" to "string", "all_day" to "boolean", "priority" to "integer", "reminder" to "string"),
-            mapOf("action" to listOf("create", "update", "delete", "complete", "reopen"))),
+            mapOf("action" to listOf("list", "query", "create", "update", "delete", "complete", "reopen"),
+                "status" to listOf("all", "pending", "completed"), "range" to listOf("today", "week", "month", "undated"))),
     )
 
     @Test
@@ -161,7 +156,7 @@ class LiteRtToolDeclarationTest {
     }
 
     @Test
-    fun `all four calendar and task tools fit a typical 4096 token tool budget`() {
+    fun `both calendar and task tools fit a typical 4096 token tool budget`() {
         val bytes = calendarTaskTools().sumOf {
             LiteRtToolDeclaration(it).declarationJson.toByteArray(Charsets.UTF_8).size + 48
         }
@@ -177,7 +172,7 @@ class LiteRtToolDeclarationTest {
                 put("description", "Important new field semantics")
             })
         }
-        assertEquals(properties, localToolProperties("calendar_manage", properties))
+        assertEquals(properties, localToolProperties("calendar", properties))
         val unrelated = tool()
         assertEquals((unrelated.parameters() as InputSchema.Obj).properties,
             describe(unrelated)["parameters"]!!.jsonObject["properties"])

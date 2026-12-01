@@ -55,7 +55,7 @@ private fun JsonObject.string(key: String): String? =
 
 private fun JsonObject.positiveId(key: String): Long =
     string(key)?.toLongOrNull()?.takeIf { it > 0 }
-        ?: throw IllegalArgumentException("$key must be a positive ID from task_query.")
+        ?: throw IllegalArgumentException("$key must be a positive ID from task (action=query/list).")
 
 private fun JsonObject.boolean(key: String): Boolean =
     string(key)?.toBooleanStrictOrNull() ?: throw IllegalArgumentException("$key must be a boolean.")
@@ -99,52 +99,53 @@ private suspend fun runTaskTool(context: Context, write: Boolean, args: kotlinx.
         }
     }
 
-internal fun buildTaskQueryTool(context: Context): Tool = Tool(
-    name = "task_query",
-    description = "List Etar task lists (action=list) or query tasks (action=query, default). " +
-        "Includes local and synced tasks. Use list_id, task_id, status, keyword or range filters. " +
-        "Without a range, includes undated tasks. Query IDs before writing.",
-    parameters = {
-        InputSchema.Obj(properties = buildJsonObject {
-            put("action", choices("list", "query"))
-            put("list_id", field("integer", "Optional task list ID."))
-            put("task_id", field("integer", "Optional exact task ID."))
-            put("status", choices("all", "pending", "completed"))
-            put("query", field("string", "Title keyword."))
-            put("range", choices("today", "week", "month", "undated"))
-            put("begin", field("string", "Custom inclusive start, ISO date/time."))
-            put("end", field("string", "Custom exclusive end, ISO date/time."))
-            put("limit", field("integer", "Default 20, maximum 100."))
-        })
-    },
-    execute = { args -> runTaskTool(context, false, args) { queryTasks(context, it) } }
-)
-
-internal fun buildTaskManageTool(context: Context): Tool = Tool(
-    name = "task_manage",
-    description = "Create, update, delete, complete or reopen an Etar task. " +
-        "Create requires title. Optional list_id selects a writable list; otherwise use Etar's default or sole writable list. If multiple lists and no default, ask the user to choose before retrying with list_id. Other actions require task_id from task_query. " +
-        "Update only supplied fields. Completing recurring tasks follows Etar recurrence rules. " +
-        "Times use ISO-8601 in device timezone unless offset supplied. Empty start/due/reminder clears that field.",
-    needsApproval = { true },
+internal fun buildTaskTool(context: Context): Tool = Tool(
+    name = "task",
+    description = """
+        Manage Etar tasks. Always specify action: list task lists, query tasks, create, update, delete, complete or reopen.
+        For a request to create a task, use action=create directly with title; do not query instead of creating.
+        Omit list_id for the Etar default or only writable list. If multiple lists and no default, ask the user to choose.
+        Update/delete/complete/reopen require task_id from query. Update only supplied fields. Completing recurring tasks follows Etar recurrence rules.
+        Query supports list_id, task_id, status, title keyword and range, or both begin/end. No range includes undated tasks.
+        Times are ISO-8601 in device timezone unless offset supplied. Empty start/due/reminder clears the field.
+        Read operations require task read permission; writes require read/write permission and approval.
+        A read result never creates a task. Report a write as successful only if its result has success=true.
+    """.trimIndent().replace("\n", " "),
     parameters = {
         InputSchema.Obj(
             properties = buildJsonObject {
-                put("action", choices("create", "update", "delete", "complete", "reopen"))
-                put("task_id", field("integer", "Existing task ID."))
-                put("list_id", field("integer", "Optional writable list ID for create; omit for Etar default or sole writable list."))
-                put("title", field("string", "Task title."))
+                put("action", choices("list", "query", "create", "update", "delete", "complete", "reopen"))
+                put("list_id", field("integer", "Query filter or optional writable destination for create."))
+                put("task_id", field("integer", "Exact task ID for query or existing task for writes."))
+                put("status", choices("all", "pending", "completed"))
+                put("query", field("string", "Title keyword for query."))
+                put("range", choices("today", "week", "month", "undated"))
+                put("begin", field("string", "Query start inclusive, ISO-8601."))
+                put("end", field("string", "Query end exclusive, ISO-8601."))
+                put("limit", field("integer", "Default 20, maximum 100."))
+                put("title", field("string", "Task title, required for create."))
                 put("description", field("string", "Task notes."))
-                put("start", field("string", "Start date/time; empty clears."))
+                put("start", field("string", "Task start date/time; empty clears."))
                 put("due", field("string", "Due date/time; empty clears."))
                 put("all_day", field("boolean", "Date-only start/due."))
-                put("priority", field("integer", "0 to 9, 0 unspecified."))
+                put("priority", field("integer", "0 to 9; 0 unspecified."))
                 put("reminder", field("string", "Absolute reminder date/time; empty disables."))
             },
-            required = listOf("action")
+            required = listOf("action"),
         )
     },
-    execute = { args -> runTaskTool(context, true, args) { manageTask(context, it) } }
+    needsApproval = ::scheduleNeedsApproval,
+    execute = { args ->
+        val params = args as? JsonObject
+            ?: return@Tool errorResult("INVALID_ARGUMENT", "Expected an object.")
+        if (!validTaskArguments(params)) {
+            return@Tool errorResult("INVALID_ARGUMENT", "Specify a valid action and only its applicable fields.")
+        }
+        val write = scheduleNeedsApproval(params)
+        runTaskTool(context, write, params) {
+            if (write) manageTask(context, it) else queryTasks(context, it)
+        }
+    },
 )
 
 private fun Cursor.longOrNull(index: Int): Long? = if (isNull(index)) null else getLong(index)
@@ -197,7 +198,7 @@ internal fun taskOverlaps(start: Long?, due: Long?, reminder: Long?, allDay: Boo
 }
 
 private fun queryTasks(context: Context, params: JsonObject): List<UIMessagePart> {
-    val action = params.string("action") ?: "query"
+    val action = scheduleAction(params)
     val limit = if (params.containsKey("limit")) {
         params.string("limit")?.toIntOrNull()?.coerceIn(1, 100)
             ?: throw IllegalArgumentException("limit must be an integer.")
@@ -225,7 +226,7 @@ private fun queryTasks(context: Context, params: JsonObject): List<UIMessagePart
                 }
             }
         }
-        return output(buildJsonObject { put("count", lists.size); put("has_more", more); put("lists", lists) })
+        return output(buildJsonObject { put("action", "list"); put("read_only", true); put("count", lists.size); put("has_more", more); put("lists", lists) })
     }
     require(action == "query") { "Use list or query." }
     val listId = if (params.containsKey("list_id")) params.positiveId("list_id") else null
@@ -275,7 +276,7 @@ private fun queryTasks(context: Context, params: JsonObject): List<UIMessagePart
         }
     }
     return output(buildJsonObject {
-        put("count", tasks.size); put("has_more", more); put("tasks", tasks)
+        put("action", "query"); put("read_only", true); put("count", tasks.size); put("has_more", more); put("tasks", tasks)
     })
 }
 
@@ -286,12 +287,6 @@ private fun manageTask(context: Context, params: JsonObject): List<UIMessagePart
     }
     val resolver = context.contentResolver
     val create = action == "create"
-    val allowed = when (action) {
-        "create" -> setOf("action", "list_id", "title", "description", "start", "due", "all_day", "priority", "reminder")
-        "update" -> setOf("action", "task_id", "title", "description", "start", "due", "all_day", "priority", "reminder")
-        else -> setOf("action", "task_id")
-    }
-    require(params.keys.all { it in allowed }) { "Unexpected fields for this action." }
     val id = if (create) null else params.positiveId("task_id")
     val uri = id?.let { ContentUris.withAppendedId(tasksUri, it) } ?: tasksUri
     val values = ContentValues()
@@ -306,7 +301,7 @@ private fun manageTask(context: Context, params: JsonObject): List<UIMessagePart
                 ?: return if (candidates.isEmpty()) {
                     errorResult("NO_LIST", "No writable task list. Add one in Etar settings.")
                 } else {
-                    errorResult("CHOOSE_LIST", "No default task list is set. List task lists using task_query (action=list), ask the user to choose, then retry with list_id.")
+                    errorResult("CHOOSE_LIST", "No default task list is set. List task lists using task (action=list), ask the user to choose, then retry with list_id.")
                 }
         }
         values.put("list_id", target)
