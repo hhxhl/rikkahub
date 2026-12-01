@@ -74,3 +74,10 @@ dependencies {
 
     testImplementation(libs.junit)
 }
+
+// Preserve the complete exception (including class-file versions) for CI failures.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    testLogging {
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
