@@ -50,6 +50,10 @@ internal fun localToolDescription(name: String, cloudDescription: String): Strin
         "Get the current device date, local time and timezone. Use for questions about now."
     "eval_javascript" ->
         "Run ES2020 JavaScript for calculations. Last expression is result; console logs captured. No DOM/Node.js."
+    "ask_user" ->
+        "Ask for clarification or confirmation. Questions have unique IDs, optional choices; free text always allowed. Returns answers by ID."
+    "chart_display" ->
+        "Display line/bar/scatter chart. Line/bar: values aligned with x_axis.data; no points. Scatter: numeric {x,y} points, no values/data. Line/bar X categorical, no range/log. Bar starts at 0; no min/max. Max 12 series, 2000 points each."
     "calendar" ->
         "Events: create(title,start); list calendars; query(begin/end/range); update/delete(event_id). ISO-8601. Omit calendar_id for default. Write OK only on success=true."
     "task" ->
@@ -58,7 +62,7 @@ internal fun localToolDescription(name: String, cloudDescription: String): Strin
 }
 
 /**
- * Compact known calendar/task/JavaScript parameters and the common web search keyword description.
+ * Compact known local-tool parameters and the common web search keyword description.
  * Preserve all schema constraints,
  * unknown/new fields and the original tool schema used by other providers.
  */
@@ -72,6 +76,18 @@ internal fun localToolProperties(name: String, properties: JsonObject): JsonObje
         return JsonObject(properties + ("query" to JsonObject(query +
             ("description" to JsonPrimitive("Concise keywords in source language; keep names/errors verbatim.")))))
     }
+    val nestedHints = when (name) {
+        "ask_user" -> mapOf(
+            "questions" to null,
+            "questions[].id" to null,
+            "questions[].question" to null,
+            "questions[].options" to null,
+            "questions[].selection_type" to "text(default), single or multi; custom text allowed",
+        )
+        "chart_display" -> chartParameterHints
+        else -> null
+    }
+    if (nestedHints != null) return compactNestedProperties(properties, "", nestedHints)
     val known = when (name) {
         "eval_javascript" -> setOf("code")
         "calendar" -> setOf("action", "calendar_id", "event_id", "begin", "end", "range", "query", "limit", "title", "description", "location", "start", "all_day")
@@ -98,6 +114,51 @@ internal fun localToolProperties(name: String, properties: JsonObject): JsonObje
                 }
                 hint?.let { put("description", it) }
             })
+        }
+    }
+}
+
+private val chartParameterHints: Map<String, String?> = buildMap {
+    put("style", null)
+    put("title", null)
+    for (axis in listOf("x_axis", "y_axis")) {
+        put("$axis.title", "Include unit")
+        put("$axis.data", "Category labels; X only, line/bar")
+        put("$axis.min", null)
+        put("$axis.max", null)
+        put("$axis.scale", "Default linear; log requires positive values")
+        put("$axis.format", "f-style number or strftime date")
+    }
+    put("series", "1-12 series")
+    put("series[].name", null)
+    put("series[].color", "Hex #RGB/#RRGGBB")
+    put("series[].values", "Line/bar numbers")
+    put("series[].points", "Scatter {x,y} numbers")
+}
+
+/** Change only descriptions at known schema paths, including array items.
+ * Preserve unknown fields, types, enums, required lists and other constraints.
+ */
+private fun compactNestedProperties(
+    properties: JsonObject,
+    prefix: String,
+    hints: Map<String, String?>,
+): JsonObject = JsonObject(properties.mapValues { (key, value) ->
+    val path = if (prefix.isEmpty()) key else "$prefix.$key"
+    if (value is JsonObject) compactNestedSchema(value, path, hints) else value
+})
+
+private fun compactNestedSchema(
+    schema: JsonObject,
+    path: String,
+    hints: Map<String, String?>,
+): JsonObject = buildJsonObject {
+    for ((key, value) in schema) {
+        when {
+            key == "description" && path in hints -> hints[path]?.let { put(key, it) }
+            key == "properties" && value is JsonObject -> put(key, compactNestedProperties(value, path, hints))
+            key == "items" && value is JsonObject -> put(key, compactNestedSchema(value, "$path[]", hints))
+            else -> put(key, value)
         }
     }
 }

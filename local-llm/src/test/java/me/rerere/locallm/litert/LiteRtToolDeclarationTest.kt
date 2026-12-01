@@ -197,6 +197,51 @@ class LiteRtToolDeclarationTest {
     }
 
     @Test
+    fun `ask user compacts nested descriptions without removing selection constraints`() {
+        val properties = Json.parseToJsonElement("""
+            {"questions":{"type":"array","description":"Long question array description","items":{"type":"object","properties":{"id":{"type":"string","description":"Unique identifier for this question"},"question":{"type":"string","description":"Question text"},"options":{"type":"array","description":"Optional suggested options","items":{"type":"string"}},"selection_type":{"type":"string","enum":["text","single","multi"],"description":"Long selection description"},"future":{"type":"string","description":"Keep this"}},"required":["id","question"]}}}
+        """.trimIndent()).jsonObject
+        val schema = InputSchema.Obj(properties, listOf("questions"))
+        val t = tool(name = "ask_user", description = "Full online question description", schema = schema)
+        val params = describe(t)["parameters"]!!.jsonObject
+        val question = params["properties"]!!.jsonObject["questions"]!!.jsonObject
+        val item = question["items"]!!.jsonObject
+        val fields = item["properties"]!!.jsonObject
+        assertFalse("description" in question)
+        assertFalse("description" in fields["id"]!!.jsonObject)
+        assertEquals(listOf("id", "question"), item["required"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(listOf("text", "single", "multi"), fields["selection_type"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertTrue(fields["selection_type"]!!.jsonObject["description"]!!.jsonPrimitive.content.contains("custom text"))
+        assertEquals("Keep this", fields["future"]!!.jsonObject["description"]!!.jsonPrimitive.content)
+        assertEquals(listOf("questions"), params["required"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals("Long question array description", schema.properties["questions"]!!.jsonObject["description"]!!.jsonPrimitive.content)
+        assertEquals("Full online question description", t.description)
+    }
+
+    @Test
+    fun `chart compaction preserves nested point types and required fields`() {
+        val properties = Json.parseToJsonElement("""
+            {"style":{"type":"string","enum":["line","bar","scatter"],"description":"Chart type"},"x_axis":{"type":"object","properties":{"data":{"type":"array","items":{"type":"string"},"description":"Long axis description"},"min":{"type":"number","description":"Lower bound"}}},"series":{"type":"array","description":"Long series description","items":{"type":"object","properties":{"values":{"type":"array","items":{"type":"number"},"description":"Aligned numeric data"},"points":{"type":"array","description":"Long point description","items":{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"}},"required":["x","y"]}}}}}}
+        """.trimIndent()).jsonObject
+        val t = tool(name = "chart_display", description = "Full online chart description",
+            schema = InputSchema.Obj(properties, listOf("style", "series")))
+        val declaration = describe(t)
+        val params = declaration["parameters"]!!.jsonObject
+        val compact = params["properties"]!!.jsonObject
+        val axis = compact["x_axis"]!!.jsonObject["properties"]!!.jsonObject
+        val series = compact["series"]!!.jsonObject["items"]!!.jsonObject["properties"]!!.jsonObject
+        val originalSeries = properties["series"]!!.jsonObject["items"]!!.jsonObject["properties"]!!.jsonObject
+        assertEquals(originalSeries["points"]!!.jsonObject["items"], series["points"]!!.jsonObject["items"])
+        assertEquals(originalSeries["values"]!!.jsonObject["items"], series["values"]!!.jsonObject["items"])
+        assertFalse("description" in axis["min"]!!.jsonObject)
+        assertEquals(properties["style"]!!.jsonObject["enum"], compact["style"]!!.jsonObject["enum"])
+        assertEquals(listOf("style", "series"), params["required"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertTrue(declaration["description"]!!.jsonPrimitive.content.contains("no min/max"))
+        assertEquals("Long series description", properties["series"]!!.jsonObject["description"]!!.jsonPrimitive.content)
+        assertEquals("Full online chart description", t.description)
+    }
+
+    @Test
     fun `unknown tools and future parameters retain original descriptions`() {
         val properties = buildJsonObject {
             put("future_field", buildJsonObject {
