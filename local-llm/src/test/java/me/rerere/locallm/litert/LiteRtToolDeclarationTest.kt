@@ -344,7 +344,7 @@ class LiteRtToolDeclarationTest {
     }
 
     @Test
-    fun `compact device tool estimates use three ASCII bytes per token`() {
+    fun `compact tool estimates charge ASCII and localized bytes separately`() {
         val names = listOf("device_info", "device_control", "media_control", "alarm_control", "app_control", "communication")
         val ascii = """{"type":"object"}"""
         val nonAscii = """{"label":"闹钟"}"""
@@ -355,7 +355,8 @@ class LiteRtToolDeclarationTest {
                 LiteRtTokenEstimator.estimateToolTokens(name, ascii),
             )
             assertEquals(
-                (nonAscii.toByteArray(Charsets.UTF_8).size + 1) / 2 + overhead,
+                (nonAscii.count { it.code <= 0x7F } + 2) / 3 +
+                    (nonAscii.toByteArray(Charsets.UTF_8).size - nonAscii.count { it.code <= 0x7F } + 1) / 2 + overhead,
                 LiteRtTokenEstimator.estimateToolTokens(name, nonAscii),
             )
         }
@@ -381,6 +382,23 @@ class LiteRtToolDeclarationTest {
         }
         assertTrue(localToolDescription("communication", "").contains("never guess"))
         assertTrue(localToolDescription("device_control", "").contains("DND app rule only"))
+    }
+
+
+    @Test
+    fun `localized tool hints distinguish launching apps from device actions`() {
+        val app = localToolDescription("app_control", "")
+        val device = localToolDescription("device_control", "")
+        val calendar = localToolDescription("calendar", "")
+        assertTrue(app.contains("open_app(target=应用名/包名，如日历)"))
+        assertTrue(app.contains("相机=camera"))
+        assertTrue(app.contains("手电筒用device_control"))
+        assertTrue(device.contains("手电筒=kind:torch,on:true/false"))
+        assertTrue(calendar.contains("不打开日历App(use app_control)"))
+        assertTrue(localToolDescription("ask_user", "").contains("not device actions"))
+        assertTrue(localToolDescription("media_control", "").contains("音乐播放=play"))
+        assertTrue(localToolDescription("alarm_control", "").contains("闹钟/倒计时"))
+        assertTrue(localToolDescription("communication", "").contains("电话=dial"))
     }
 
 }

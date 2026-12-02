@@ -31,8 +31,15 @@ internal object LiteRtTokenEstimator {
 
     fun estimateToolTokens(name: String, json: String): Int {
         val raw = json.toByteArray(Charsets.UTF_8).size.toLong()
-        val divisor = if (name in COMPACT_TOOL_NAMES && json.all { it.code <= 0x7F }) 3 else 2
-        return ((raw + divisor - 1) / divisor + TOOL_OVERHEAD_TOKENS)
+        // Compact built-ins may contain short localized hints. Keep the ASCII
+        // estimate at 3 bytes/token and charge non-ASCII UTF-8 bytes at 2.
+        // Unknown tools retain the conservative estimate for their whole schema.
+        val estimated = if (name in COMPACT_TOOL_NAMES) {
+            val ascii = json.count { it.code <= 0x7F }.toLong()
+            val nonAscii = raw - ascii
+            (ascii + 2) / 3 + (nonAscii + 1) / 2
+        } else (raw + 1) / 2
+        return (estimated + TOOL_OVERHEAD_TOKENS)
             .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 

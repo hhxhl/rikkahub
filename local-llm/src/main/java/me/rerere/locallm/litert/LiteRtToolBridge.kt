@@ -51,25 +51,25 @@ internal fun localToolDescription(name: String, cloudDescription: String): Strin
     "eval_javascript" ->
         "Run ES2020 JavaScript for calculations. Last expression is result; console logs captured. No DOM/Node.js."
     "ask_user" ->
-        "Ask for clarification or confirmation. Questions have unique IDs, optional choices; free text always allowed. Returns answers by ID."
+        "Ask only for missing/ambiguous info or needed confirmation; not device actions. Returns answers by ID."
     "chart_display" ->
         "Display line/bar/scatter chart. Line/bar: values aligned with x_axis.data; no points. Scatter: numeric {x,y} points, no values/data. Line/bar X categorical, no range/log. Bar starts at 0; no min/max. Max 12 series, 2000 points each."
     "calendar" ->
-        "Events: create(title,start); list calendars; query(begin/end/range); update/delete(event_id). ISO-8601. Omit calendar_id for default. Write OK only on success=true."
+        "日程/事件管理，不打开日历App(use app_control). create(title,start); list calendars; query(begin/end/range); update/delete(event_id). ISO-8601; default calendar_id if omitted; write OK only on success=true."
     "task" ->
-        "Tasks: create(title); list lists; query; update/delete/complete/reopen(task_id). ISO-8601. Omit list_id for default. Write OK only on success=true."
+        "任务/提醒事项管理. create(title); list lists; query; update/delete/complete/reopen(task_id). ISO-8601; default list_id if omitted; write OK only on success=true."
     "device_info" ->
-        "Read battery, audio, Wi-Fi, mobile, Bluetooth, location (check age)."
+        "只读设备信息: 电池=battery, 音频=audio, Wi-Fi=wifi, 移动网络=mobile, 蓝牙=bluetooth, 位置=location(check age)."
     "device_control" ->
-        "Volume/brightness: query or set; setting brightness disables auto. Torch, ringer, DND. Android 15+ DND app rule only."
+        "控制手机: 手电筒=kind:torch,on:true/false; 音量=volume, 亮度=brightness, 静音/振动=ringer, 勿扰=dnd. Setting brightness disables auto. Android 15+ DND app rule only."
     "media_control" ->
-        "Play/pause/next/previous external media. Query/app only for play. Requests, not confirmed playback."
+        "音乐播放=play, 暂停=pause, 下一首=next, 上一首=previous. Query/app only for play. Requests, not confirmed playback."
     "alarm_control" ->
-        "System clock: set_alarm(time); dismiss_alarm(time OR label, or clock selects); snooze ringing alarm; set_timer(seconds). dismiss_timer: expired only; show_timers to cancel running timers. Report requests, not confirmed results."
+        "闹钟/倒计时: set_alarm(time); dismiss_alarm(time OR label, or clock selects); snooze ringing alarm; set_timer(seconds). dismiss_timer: expired only; show_timers to cancel running timers. Report requests, not confirmed results."
     "app_control" ->
-        "Open app, settings, map/navigation, camera/video UI; navigation may fall back to map search."
+        "启动应用=open_app(target=应用名/包名，如日历). 相机=camera, 录像=video, 设置=settings, 地图=map, 导航=navigate(may fall back to map search). 手电筒用device_control."
     "communication" ->
-        "Find contact; open dialer or SMS draft. User calls/sends. Multiple matches: ask, never guess."
+        "联系人=lookup, 电话=dial, 短信=sms. Open dialer/SMS draft; user calls/sends. Multiple matches: ask, never guess."
     else -> cloudDescription
 }
 
@@ -103,7 +103,7 @@ internal fun localToolProperties(name: String, properties: JsonObject): JsonObje
             "percent" to "Absolute 0-100; omit both to query",
             "delta" to "Relative -100..100 points; no percent",
             "stream" to "Volume only; default media",
-            "on" to "Required for torch; DND omit to query",
+            "on" to "torch: true=开,false=关; required. DND omit to query",
             "mode" to "Ringer only; omit to query",
         )
         "media_control" -> mapOf(
@@ -113,7 +113,7 @@ internal fun localToolProperties(name: String, properties: JsonObject): JsonObje
         )
         "app_control" -> mapOf(
             "action" to null,
-            "target" to "App name/package, destination, or settings: general,wifi,bluetooth,mobile,airplane,location,sound,display,battery,dnd,apps",
+            "target" to "open_app: exact app name/package; map/navigate: destination; settings: general,wifi,bluetooth,mobile,airplane,location,sound,display,battery,dnd,apps; camera/video: omit",
         )
         "communication" -> mapOf(
             "action" to null,
