@@ -1975,4 +1975,12 @@
   <string name="chat_message_tool_task_delete">Delete task</string>
   <string name="chat_message_tool_task_complete">Complete task</string>
   <string name="chat_message_tool_task_reopen">Reopen task</string>
+  <string name="device_info_group_title">Device information</string>
+  <string name="device_info_group_desc">Read battery, audio, Wi-Fi and mobile network information</string>
+  <string name="device_control_group_title">Device control</string>
+  <string name="device_control_group_desc">Read or adjust volume and brightness; switch flashlight</string>
+  <string name="media_control_tool_title">Media control</string>
+  <string name="media_control_tool_desc">Request playback, pause or track changes in external media apps</string>
+  <string name="media_control_default_app">Default music app (name or package; optional)</string>
+  <string name="device_legacy_partial">Only previously enabled functions are available. Turn off and on to enable the full group.</string>
 </resources>

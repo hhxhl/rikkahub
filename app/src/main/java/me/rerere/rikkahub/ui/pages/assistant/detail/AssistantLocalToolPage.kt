@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -44,6 +45,9 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
+import me.rerere.rikkahub.data.ai.tools.local.isLocalToolEnabled
+import me.rerere.rikkahub.data.ai.tools.local.isPartialDeviceGroup
+import me.rerere.rikkahub.data.ai.tools.local.setLocalToolEnabled
 import me.rerere.rikkahub.data.ai.tools.local.TASK_READ_PERMISSION
 import me.rerere.rikkahub.data.ai.tools.local.TASK_WRITE_PERMISSION
 import me.rerere.rikkahub.data.ai.tools.local.isTaskProviderAvailable
@@ -194,11 +198,7 @@ private fun AssistantLocalToolContent(
             calendarPermissionState.requestPermissions()
             return
         }
-        val newLocalTools = if (enabled) {
-            assistant.localTools + option
-        } else {
-            assistant.localTools - option
-        }
+        val newLocalTools = setLocalToolEnabled(assistant.localTools, option, enabled)
         onUpdate(assistant.copy(localTools = newLocalTools))
     }
 
@@ -208,7 +208,7 @@ private fun AssistantLocalToolContent(
         title: @Composable () -> Unit,
         description: @Composable () -> Unit,
     ) {
-        val checked = assistant.localTools.contains(option)
+        val checked = isLocalToolEnabled(assistant.localTools, option)
         switchItem(
             checked = checked,
             onCheckedChange = { toggleLocalTool(option, it) },
@@ -228,7 +228,12 @@ private fun AssistantLocalToolContent(
                     },
                 )
             },
-            supportingContent = description,
+            supportingContent = {
+                description()
+                if (isPartialDeviceGroup(assistant.localTools, option)) {
+                    Text(stringResource(R.string.device_legacy_partial))
+                }
+            },
             headlineContent = title,
         )
     }
@@ -316,46 +321,34 @@ private fun AssistantLocalToolContent(
                 description = R.string.assistant_page_local_tools_chart_display_desc,
             )
             toolItem(
-                option = LocalToolOption.DeviceVolume,
+                option = LocalToolOption.DeviceInfo,
+                icon = HugeIcons.SmartPhone01,
+                title = R.string.device_info_group_title,
+                description = R.string.device_info_group_desc,
+            )
+            toolItem(
+                option = LocalToolOption.DeviceControl,
+                icon = HugeIcons.SmartPhone01,
+                title = R.string.device_control_group_title,
+                description = R.string.device_control_group_desc,
+            )
+            toolItem(
+                option = LocalToolOption.MediaControl,
                 icon = HugeIcons.VolumeHigh,
-                title = R.string.device_volume_title,
-                description = R.string.device_volume_desc,
-            )
-            toolItem(
-                option = LocalToolOption.DeviceBrightness,
-                icon = HugeIcons.SmartPhone01,
-                title = R.string.device_brightness_title,
-                description = R.string.device_brightness_desc,
-            )
-            toolItem(
-                option = LocalToolOption.DeviceTorch,
-                icon = HugeIcons.SmartPhone01,
-                title = R.string.device_torch_title,
-                description = R.string.device_torch_desc,
-            )
-            toolItem(
-                option = LocalToolOption.DeviceBattery,
-                icon = HugeIcons.SmartPhone01,
-                title = R.string.device_battery_title,
-                description = R.string.device_battery_desc,
-            )
-            toolItem(
-                option = LocalToolOption.DeviceAudioInfo,
-                icon = HugeIcons.VolumeHigh,
-                title = R.string.device_audio_info_title,
-                description = R.string.device_audio_info_desc,
-            )
-            toolItem(
-                option = LocalToolOption.DeviceWifiInfo,
-                icon = HugeIcons.SmartPhone01,
-                title = R.string.device_wifi_info_title,
-                description = R.string.device_wifi_info_desc,
-            )
-            toolItem(
-                option = LocalToolOption.DeviceTelephonyInfo,
-                icon = HugeIcons.SmartPhone01,
-                title = R.string.device_telephony_info_title,
-                description = R.string.device_telephony_info_desc,
+                title = { Text(stringResource(R.string.media_control_tool_title)) },
+                description = {
+                    Column {
+                        Text(stringResource(R.string.media_control_tool_desc))
+                        if (LocalToolOption.MediaControl in assistant.localTools) {
+                            OutlinedTextField(
+                                value = assistant.defaultMusicApp,
+                                onValueChange = { onUpdate(assistant.copy(defaultMusicApp = it)) },
+                                label = { Text(stringResource(R.string.media_control_default_app)) },
+                                singleLine = true,
+                            )
+                        }
+                    }
+                },
             )
             // 只有 github 渠道的 Android 11 及以上才有
             if (PhoneUseManager.isSupported) {

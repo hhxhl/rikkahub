@@ -32,6 +32,9 @@
     android:required="false" />
 
   <queries>
+    <intent>
+      <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
+    </intent>
     <provider android:authorities="ws.xsoh.etar.tasks" />
     <provider android:authorities="ws.xsoh.etar.defaults" />
     <intent>
