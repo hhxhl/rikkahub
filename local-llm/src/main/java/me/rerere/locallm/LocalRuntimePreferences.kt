@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +25,7 @@ data class LiteRtRuntimeSettings(
     val toolEnableThresholdTokens: Int = 1280,
     val idleTeardownMinutes: Int = 5,
     val toolBudgetPercent: Int = 50,
+    val decoding: LiteRtDecodingSettings = LiteRtDecodingSettings(),
 )
 
 /**
@@ -216,6 +218,14 @@ class LocalRuntimePreferences(private val context: Context) {
                 toolEnableThresholdTokens = values[toolEnableThresholdTokensKey(runtime)] ?: 1280,
                 toolBudgetPercent = values[toolBudgetPercentKey(runtime)] ?: 50,
                 idleTeardownMinutes = values[idleTeardownMinutesKey(runtime)] ?: 5,
+                decoding = LiteRtDecodingSettings(
+                    repetitionPenalty = values[repetitionPenaltyKey(runtime)] ?: 1.1f,
+                    presencePenalty = values[presencePenaltyKey(runtime)] ?: 0f,
+                    frequencyPenalty = values[frequencyPenaltyKey(runtime)] ?: 0f,
+                    penaltyWindowSize = values[penaltyWindowKey(runtime)] ?: 0,
+                    noRepeatNgramSize = values[noRepeatNgramKey(runtime)] ?: 0,
+                    ngramWindowSize = values[ngramWindowKey(runtime)] ?: 0,
+                ),
             )
         }
 
@@ -240,8 +250,32 @@ class LocalRuntimePreferences(private val context: Context) {
             values[toolEnableThresholdTokensKey(runtime)] = settings.toolEnableThresholdTokens
             values[toolBudgetPercentKey(runtime)] = settings.toolBudgetPercent
             values[idleTeardownMinutesKey(runtime)] = settings.idleTeardownMinutes
+            values[repetitionPenaltyKey(runtime)] = settings.decoding.repetitionPenalty
+            values[presencePenaltyKey(runtime)] = settings.decoding.presencePenalty
+            values[frequencyPenaltyKey(runtime)] = settings.decoding.frequencyPenalty
+            values[penaltyWindowKey(runtime)] = settings.decoding.penaltyWindowSize
+            values[noRepeatNgramKey(runtime)] = settings.decoding.noRepeatNgramSize
+            values[ngramWindowKey(runtime)] = settings.decoding.ngramWindowSize
         }
     }
+
+    private fun repetitionPenaltyKey(runtime: LocalRuntime) =
+        floatPreferencesKey("repetition_penalty_${runtime.displayName}")
+
+    private fun presencePenaltyKey(runtime: LocalRuntime) =
+        floatPreferencesKey("presence_penalty_${runtime.displayName}")
+
+    private fun frequencyPenaltyKey(runtime: LocalRuntime) =
+        floatPreferencesKey("frequency_penalty_${runtime.displayName}")
+
+    private fun penaltyWindowKey(runtime: LocalRuntime) =
+        intPreferencesKey("penalty_window_${runtime.displayName}")
+
+    private fun noRepeatNgramKey(runtime: LocalRuntime) =
+        intPreferencesKey("no_repeat_ngram_${runtime.displayName}")
+
+    private fun ngramWindowKey(runtime: LocalRuntime) =
+        intPreferencesKey("ngram_window_${runtime.displayName}")
 
     private fun systemMessageCharLimitKey(runtime: LocalRuntime) =
         intPreferencesKey("system_message_chars_${runtime.displayName}")

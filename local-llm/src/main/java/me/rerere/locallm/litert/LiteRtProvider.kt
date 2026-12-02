@@ -651,6 +651,7 @@ class LiteRtProvider(
                     history = turns,
                     coldBlob = coldBlob,
                     toolResults = toolResults,
+                    decoding = runtimeSettings.decoding,
                     images = turnImages,
                     audioClips = turnAudio,
                     maxOutputToken = if (outcome.warmRemainingTokens != null) {

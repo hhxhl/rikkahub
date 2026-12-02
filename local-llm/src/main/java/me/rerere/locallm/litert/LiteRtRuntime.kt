@@ -1411,6 +1411,7 @@ class LiteRtRuntime(
         responseReservePercent: Int = 25,
         forceCold: Boolean = false,
         requireWarm: Boolean = false,
+        decoding: me.rerere.locallm.LiteRtDecodingSettings = me.rerere.locallm.LiteRtDecodingSettings(),
     ): Flow<StreamEvent> = channelFlow {
         // GPU-boost the inference. Three levers, in order of effectiveness:
         //   1. PerformanceHintManager (API 33+). Opens a hint session for this thread
@@ -1718,6 +1719,8 @@ class LiteRtRuntime(
                     }
                 },
                 emptyMap(),
+                repetitionPenaltyConfig = decoding.nativePenalty(),
+                noRepeatNgramConfig = decoding.nativeNgram(),
                 maxOutputToken = effectiveOutputLimit,
             )
             } catch (t: Throwable) {

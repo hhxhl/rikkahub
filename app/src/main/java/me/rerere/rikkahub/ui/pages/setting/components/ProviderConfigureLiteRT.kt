@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import me.rerere.locallm.LiteRtRuntimeSettings
+import me.rerere.locallm.LiteRtDecodingSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
@@ -74,6 +75,8 @@ private fun LiteRtNumericSettingRow(
     unit: String,
     enabled: Boolean,
     placeholder: String? = null,
+    decimal: Boolean = false,
+    signed: Boolean = false,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -81,7 +84,7 @@ private fun LiteRtNumericSettingRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text("$title（$unit）", style = MaterialTheme.typography.titleSmall)
+            Text(if (unit.isBlank()) title else "$title（$unit）", style = MaterialTheme.typography.titleSmall)
             Text(
                 description,
                 style = MaterialTheme.typography.bodySmall,
@@ -90,7 +93,10 @@ private fun LiteRtNumericSettingRow(
         }
         OutlinedTextField(
             value = value,
-            onValueChange = { onValueChange(it.filter(Char::isDigit)) },
+            onValueChange = { input ->
+                if (!decimal) onValueChange(input.filter(Char::isDigit))
+                else if (input.matches(if (signed) Regex("-?\\d*(\\.\\d*)?") else Regex("\\d*(\\.\\d*)?"))) onValueChange(input)
+            },
             placeholder = if (placeholder != null) {
                 { Text(placeholder, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.End) }
             } else null,
@@ -98,7 +104,7 @@ private fun LiteRtNumericSettingRow(
             textStyle = MaterialTheme.typography.bodyLarge.copy(textAlign = TextAlign.End),
             singleLine = true,
             enabled = enabled,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            keyboardOptions = KeyboardOptions(keyboardType = if (signed) KeyboardType.Text else if (decimal) KeyboardType.Decimal else KeyboardType.Number),
         )
     }
 }
@@ -135,6 +141,12 @@ fun ProviderConfigureLiteRT(
     var toolBudgetPercentField by remember(runSettings) { mutableStateOf((runSettings?.toolBudgetPercent ?: 50).toString()) }
     var toolThresholdField by remember(runSettings) { mutableStateOf((runSettings?.toolEnableThresholdTokens ?: 1280).toString()) }
     var idleMinutesField by remember(runSettings) { mutableStateOf((runSettings?.idleTeardownMinutes ?: 5).toString()) }
+    var repetitionField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.repetitionPenalty ?: 1.1f).toString()) }
+    var presenceField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.presencePenalty ?: 0f).toString()) }
+    var frequencyField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.frequencyPenalty ?: 0f).toString()) }
+    var penaltyWindowField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.penaltyWindowSize ?: 0).toString()) }
+    var ngramField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.noRepeatNgramSize ?: 0).toString()) }
+    var ngramWindowField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.ngramWindowSize ?: 0).toString()) }
     var url by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -242,7 +254,7 @@ fun ProviderConfigureLiteRT(
         ) {
             Text("模型运行设置", style = MaterialTheme.typography.titleMedium)
             Text(
-                "配置上下文、回复预留、系统消息、工具预算及模型释放策略",
+                "配置上下文、回复预留、系统消息、工具预算、模型释放及原生解码策略",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -301,6 +313,68 @@ fun ProviderConfigureLiteRT(
                 unit = "分钟",
                 enabled = !busy && runSettings != null,
             )
+            HorizontalDivider()
+            Text("原生解码 · 重复抑制", style = MaterialTheme.typography.titleSmall)
+            Text("仅影响后续生成，不重载模型或清空 KV Cache。过强的抑制可能影响工具调用和正常表达。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HorizontalDivider()
+            LiteRtNumericSettingRow(
+                title = "重复惩罚",
+                description = "1.0 关闭；大于 1.0 抑制已生成 Token 的重复。",
+                value = repetitionField,
+                onValueChange = { repetitionField = it },
+                unit = "",
+                enabled = !busy && runSettings != null,
+                decimal = true,
+            )
+            HorizontalDivider()
+            LiteRtNumericSettingRow(
+                title = "存在惩罚",
+                description = "0 关闭；正值抑制已出现的 Token，负值鼓励重复。",
+                value = presenceField,
+                onValueChange = { presenceField = it },
+                unit = "",
+                enabled = !busy && runSettings != null,
+                decimal = true,
+                signed = true,
+            )
+            HorizontalDivider()
+            LiteRtNumericSettingRow(
+                title = "频率惩罚",
+                description = "0 关闭；按 Token 出现次数施加惩罚，负值鼓励重复。",
+                value = frequencyField,
+                onValueChange = { frequencyField = it },
+                unit = "",
+                enabled = !busy && runSettings != null,
+                decimal = true,
+                signed = true,
+            )
+            HorizontalDivider()
+            LiteRtNumericSettingRow(
+                title = "惩罚历史窗口",
+                description = "0 表示全部生成历史；三个惩罚共享此窗口。",
+                value = penaltyWindowField,
+                onValueChange = { penaltyWindowField = it },
+                unit = "Token",
+                enabled = !busy && runSettings != null,
+            )
+            HorizontalDivider()
+            LiteRtNumericSettingRow(
+                title = "禁止重复 N-gram",
+                description = "0 关闭；大于 0 禁止相同长度的 Token 序列再次生成。",
+                value = ngramField,
+                onValueChange = { ngramField = it },
+                unit = "Token",
+                enabled = !busy && runSettings != null,
+            )
+            HorizontalDivider()
+            LiteRtNumericSettingRow(
+                title = "N-gram 历史窗口",
+                description = "0 表示全部生成历史；独立于惩罚历史窗口。",
+                value = ngramWindowField,
+                onValueChange = { ngramWindowField = it },
+                unit = "Token",
+                enabled = !busy && runSettings != null,
+            )
             Button(
                 onClick = {
                     submit(LiteRtConfigSection.CONTEXT) {
@@ -328,6 +402,20 @@ fun ProviderConfigureLiteRT(
                         require(idleMinutes != null && idleMinutes in 0..10080) {
                             "空闲释放时间请输入 0–10080 分钟（0 为不自动释放）"
                         }
+                        val repetition = repetitionField.toFloatOrNull()
+                        require(repetition != null && repetition.isFinite() && repetition >= 1f) {
+                            "重复惩罚请输入大于等于 1 的有限数值"
+                        }
+                        val presence = presenceField.toFloatOrNull()
+                        require(presence != null && presence.isFinite()) { "存在惩罚请输入有限数值" }
+                        val frequency = frequencyField.toFloatOrNull()
+                        require(frequency != null && frequency.isFinite()) { "频率惩罚请输入有限数值" }
+                        val penaltyWindow = penaltyWindowField.toIntOrNull()
+                        require(penaltyWindow != null && penaltyWindow >= 0) { "惩罚历史窗口请输入非负整数" }
+                        val ngram = ngramField.toIntOrNull()
+                        require(ngram != null && ngram >= 0) { "N-gram 长度请输入非负整数" }
+                        val ngramWindow = ngramWindowField.toIntOrNull()
+                        require(ngramWindow != null && ngramWindow >= 0) { "N-gram 历史窗口请输入非负整数" }
                         val contextChanged = runSettings?.maxNumTokensOverride != tokens
                         prefs.setLiteRtRuntimeSettings(
                             LocalRuntime.LiteRT,
@@ -338,6 +426,14 @@ fun ProviderConfigureLiteRT(
                                 toolEnableThresholdTokens = toolThreshold,
                                 toolBudgetPercent = toolBudgetPercent,
                                 idleTeardownMinutes = idleMinutes,
+                                decoding = LiteRtDecodingSettings(
+                                    repetitionPenalty = repetition,
+                                    presencePenalty = presence,
+                                    frequencyPenalty = frequency,
+                                    penaltyWindowSize = penaltyWindow,
+                                    noRepeatNgramSize = ngram,
+                                    ngramWindowSize = ngramWindow,
+                                ),
                             ),
                         )
                         // EngineConfig contains the token limit. Reserve-ratio, tool-budget and tool-threshold
