@@ -17,6 +17,7 @@ internal object LiteRtTokenEstimator {
     private val COMPACT_TOOL_NAMES = setOf(
         "search_web", "scrape_web", "get_time_info", "eval_javascript",
         "ask_user", "chart_display", "calendar", "task",
+        "device_info", "device_control", "media_control", "alarm_control",
     )
 
     fun estimateTextTokens(utf8Bytes: Long): Int {

@@ -342,4 +342,27 @@ class LiteRtToolDeclarationTest {
         assertEquals("tool_execution_not_permitted_here", out["error"]?.jsonPrimitive?.content)
         assertTrue("the tool must not have been executed", !ran)
     }
+
+    @Test
+    fun `compact device tool estimates use three ASCII bytes per token`() {
+        val names = listOf("device_info", "device_control", "media_control", "alarm_control")
+        val ascii = """{"type":"object"}"""
+        val nonAscii = """{"label":"闹钟"}"""
+        val overhead = LiteRtTokenEstimator.TOOL_OVERHEAD_TOKENS
+        for (name in names) {
+            assertEquals(
+                (ascii.toByteArray(Charsets.UTF_8).size + 2) / 3 + overhead,
+                LiteRtTokenEstimator.estimateToolTokens(name, ascii),
+            )
+            assertEquals(
+                (nonAscii.toByteArray(Charsets.UTF_8).size + 1) / 2 + overhead,
+                LiteRtTokenEstimator.estimateToolTokens(name, nonAscii),
+            )
+        }
+        assertEquals(
+            (ascii.toByteArray(Charsets.UTF_8).size + 1) / 2 + overhead,
+            LiteRtTokenEstimator.estimateToolTokens("unknown_tool", ascii),
+        )
+    }
+
 }
