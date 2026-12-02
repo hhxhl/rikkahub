@@ -214,6 +214,9 @@ class MemoryConsolidator(
             ),
             hooks = hooks,
         ).filterIsInstance<AgentEvent.Finished>().single()
+        if (finished.reason == AgentFinishReason.RepeatedToolFailure) {
+            error("Memory consolidation stopped after repeated failed tool calls; progress was not advanced")
+        }
         if (finished.reason == AgentFinishReason.StepLimitReached) {
             Logging.log(TAG, "consolidate $memoryId: stopped after $MAX_STEPS steps")
         }

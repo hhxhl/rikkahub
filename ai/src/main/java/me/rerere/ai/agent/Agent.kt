@@ -65,6 +65,10 @@ interface AgentHooks {
      * 这时 [message] 上的工具调用都已经有结果，调用方可以在这里改写历史（比如压缩上下文）再开始下一次运行。
      */
     suspend fun shouldPause(message: UIMessage): Boolean = false
+
+    /** Client-authored message when identical failed tool calls keep recurring. */
+    fun repeatedToolFailureMessage(): String =
+        "Stopped repeated failed tool calls. Please check the arguments or provide more information."
 }
 
 data class StepRequest(
@@ -95,6 +99,9 @@ sealed interface AgentFinishReason {
 
     /** 达到 [AgentRequest.maxSteps]，最后一步调用的工具已经执行，但模型还没有回复 */
     data object StepLimitReached : AgentFinishReason
+
+    /** The client stopped a loop of identical, explicitly failed tool requests. */
+    data object RepeatedToolFailure : AgentFinishReason
 }
 
 /**

@@ -70,6 +70,60 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `identical failed calls are blocked and two repeats stop the loop`() = runTest {
+        var executions = 0
+        val search = tool("search") {
+            executions++
+            listOf(UIMessagePart.Text("""{"error":"not found","candidates":["weather"]}"""))
+        }
+        provider.stream { toolCall("a", "search", """{"action":"open","target":"天气"}"""); finish() }
+        provider.stream { toolCall("b", "search", """{ "target": "天气", "action": "open" }"""); finish() }
+        provider.stream { toolCall("c", "search", """{"action":"open","target":"天气"}"""); finish() }
+        val finished = runToEnd(request(tools = listOf(search))).finished()
+        assertEquals(1, executions)
+        assertEquals(3, provider.requests.size)
+        assertEquals(AgentFinishReason.RepeatedToolFailure, finished.reason)
+        assertTrue(finished.message.tool("b").outputText().contains("client_repeat_blocked"))
+        assertTrue(finished.message.tool("c").outputText().contains("candidates"))
+        assertTrue(finished.message.tool("c").isExecuted)
+        assertTrue(finished.message.texts().last().contains("Stopped"))
+    }
+
+    @Test
+    fun `changed arguments can recover and successful repeated calls are not blocked`() = runTest {
+        var executions = 0
+        val search = tool("search") { args ->
+            executions++
+            if (args.jsonObject["q"]?.jsonPrimitive?.content == "missing")
+                listOf(UIMessagePart.Text("""{"error":"not found"}"""))
+            else ok()
+        }
+        provider.stream { toolCall("a", "search", """{"q":"missing"}"""); finish() }
+        provider.stream { toolCall("b", "search", """{"q":"missing"}"""); finish() }
+        provider.stream { toolCall("c", "search", """{"q":"found"}"""); finish() }
+        provider.stream { toolCall("d", "search", """{"q":"found"}"""); finish() }
+        provider.stream { text("done"); finish() }
+        val finished = runToEnd(request(tools = listOf(search))).finished()
+        assertEquals(3, executions)
+        assertEquals(AgentFinishReason.Completed, finished.reason)
+        assertEquals("ok", finished.message.tool("d").outputText())
+    }
+
+    @Test
+    fun `a real new user turn may retry a previously failed call`() = runTest {
+        var executions = 0
+        val search = tool("search") { executions++; ok() }
+        val prior = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
+            UIMessagePart.Tool("old", "search", "{}", listOf(UIMessagePart.Text("""{"error":"not found"}""")))
+        ))
+        provider.stream { toolCall("new", "search"); finish() }
+        provider.stream { text("done"); finish() }
+        val finished = runToEnd(request(messages = listOf(UIMessage.user("first"), prior, UIMessage.user("retry")), tools = listOf(search))).finished()
+        assertEquals(1, executions)
+        assertEquals(AgentFinishReason.Completed, finished.reason)
+    }
+
+    @Test
     fun `context snapshot is replaced across tool steps rather than accumulated`() = runTest {
         provider.stream {
             toolCall("call-1", "search")

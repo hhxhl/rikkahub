@@ -206,6 +206,8 @@ class ChatRequestFactory(
                         .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                 }
 
+            override fun repeatedToolFailureMessage() = context.getString(R.string.chat_repeated_tool_failure)
+
             override suspend fun pendingParts() = takePendingParts()
 
             override suspend fun shouldPause(message: UIMessage) = pauseAfterTools(message)

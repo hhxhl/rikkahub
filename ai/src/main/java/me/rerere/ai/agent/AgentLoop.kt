@@ -37,6 +37,7 @@ internal class AgentLoop(
 
     // 本轮的助手消息；新的一轮在第一次请求模型时才创建
     private var message: UIMessage?
+    private val failureGuard = FailedToolCallGuard()
 
     init {
         val last = request.messages.lastOrNull()
@@ -47,6 +48,10 @@ internal class AgentLoop(
             history = request.messages
             message = null
         }
+        // Reconstruct this real user turn only, including saved steps before a compression checkpoint.
+        val lastUser = request.messages.indexOfLast { it.role == MessageRole.USER && !it.isContextCheckpoint && !it.isSynthetic }
+        request.messages.drop(lastUser + 1).filter { it.role == MessageRole.ASSISTANT }
+            .flatMap { it.getTools() }.filter { it.isExecuted }.forEach { failureGuard.record(it, it.output) }
     }
 
     suspend fun run() {
@@ -57,7 +62,11 @@ internal class AgentLoop(
             if (current != null && current.getTools().any { !it.isExecuted }) {
                 val pending = requestApprovals(current)
                 if (pending.isNotEmpty()) return finish(AgentFinishReason.AwaitingApproval(pending))
-                executeTools()
+                if (executeTools()) {
+                    val final = checkNotNull(message)
+                    update(final.copy(parts = final.parts + UIMessagePart.Text(hooks.repeatedToolFailureMessage()), finishedAt = now()))
+                    return finish(AgentFinishReason.RepeatedToolFailure)
+                }
                 toolsExecuted = true
             } else if (current != null && steps > 0) {
                 return finish(AgentFinishReason.Completed)
@@ -78,6 +87,7 @@ internal class AgentLoop(
             parts = current.parts.map { part ->
                 if (part is UIMessagePart.Tool && !part.isExecuted &&
                     part.approvalState == ToolApprovalState.Auto &&
+                    failureGuard.blockedOutput(part) == null &&
                     (part.remoteMcpApprovalRequest != null || findTool(part.toolName)?.needsApproval?.invoke(part.inputAsJson()) == true)
                 ) {
                     part.copy(approvalState = ToolApprovalState.Pending)
@@ -185,18 +195,24 @@ internal class AgentLoop(
     }
 
     // 按调用顺序逐个执行，每执行完一个就更新一次，中途取消时已经执行的结果不会丢
-    private suspend fun executeTools() {
+    private suspend fun executeTools(): Boolean {
         val tools = checkNotNull(message).getTools().filter { !it.isExecuted }
+        var allBlocked = tools.isNotEmpty()
         for (tool in tools) {
-            // 只给真正运行的工具计时；开始时先写一次，界面才能在执行中实时显示耗时
-            val runs = tool.remoteMcpApprovalRequest == null &&
+            val blocked = failureGuard.blockedOutput(tool)
+            if (blocked == null) allBlocked = false
+            // Only real tool execution is timed. A blocked retry still receives a result.
+            val runs = blocked == null && tool.remoteMcpApprovalRequest == null &&
                 (tool.approvalState == ToolApprovalState.Auto || tool.approvalState == ToolApprovalState.Approved)
             if (runs) updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
-            val output = execute(tool)
+            val output = blocked ?: execute(tool)
+            failureGuard.record(tool, output)
             updateTool(tool.toolCallId) {
                 it.copy(output = output, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
             }
         }
+        // Finish the batch first. Never discard a distinct call or suppress its result.
+        return allBlocked && failureGuard.shouldStop
     }
 
     private suspend fun updateTool(toolCallId: String, transform: (UIMessagePart.Tool) -> UIMessagePart.Tool) {
