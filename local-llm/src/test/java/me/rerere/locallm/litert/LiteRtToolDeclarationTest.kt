@@ -397,22 +397,36 @@ class LiteRtToolDeclarationTest {
     }
 
     @Test
-    fun `localized tool hints distinguish launching apps from device actions`() {
+    fun `localized tool hints separate app launch device actions and calendar operations`() {
         val app = localToolDescription("app_control", "")
         val device = localToolDescription("device_control", "")
+        val info = localToolDescription("device_info", "")
         val calendar = localToolDescription("calendar", "")
-        assertTrue(app.contains("仅启动桌面应用(target=应用名/包名)"))
-        assertTrue(!app.contains("open_app"))
-        assertTrue(!app.contains("action="))
-        assertTrue(app.contains("不控制设备硬件或系统功能开关"))
-        assertTrue(!app.contains("手电筒"))
-        assertTrue(!app.contains("device_control"))
-        assertTrue(device.contains("开启/关闭手电筒(kind=torch,on=true/false)"))
-        assertTrue(calendar.contains("不打开日历App(use app_control)"))
-        assertTrue(localToolDescription("ask_user", "").contains("not device actions"))
-        assertTrue(localToolDescription("media_control", "").contains("音乐播放=play"))
+        val task = localToolDescription("task", "")
+        for (example in listOf("打开日历", "打开天气", "打开相机", "打开设置", "target=应用名/包名")) {
+            assertTrue(example, app.contains(example))
+        }
+        assertFalse(app.contains("open_app"))
+        assertFalse(app.contains("action="))
+        assertFalse(app.contains("手电筒"))
+        assertFalse(app.contains("device_control"))
+        assertTrue(device.contains("打开手电筒(kind=torch,on=true)"))
+        assertTrue(device.contains("关闭手电筒(kind=torch,on=false)"))
+        assertFalse(device.contains("打开App"))
+        assertTrue(info.contains("查询电量=battery"))
+        assertFalse(info.contains("天气"))
+        assertFalse(info.contains("手电筒"))
+        assertTrue(calendar.contains("查询日程=query"))
+        assertTrue(calendar.contains("新建日程=create(title,start)"))
+        assertFalse(calendar.contains("打开日历"))
+        assertFalse(calendar.contains("app_control"))
+        assertTrue(task.contains("新建待办=create(title)"))
+        assertTrue(localToolDescription("ask_user", "").contains("请求必要确认"))
+        assertTrue(localToolDescription("media_control", "").contains("播放音乐=play"))
         assertTrue(localToolDescription("alarm_control", "").contains("闹钟/倒计时"))
-        assertTrue(localToolDescription("communication", "").contains("电话=dial"))
+        assertTrue(localToolDescription("communication", "").contains("拨打电话=dial"))
+        assertTrue(localToolDescription("clipboard_tool", "").contains("仅在用户明确要求时写入"))
+        assertEquals("Full safety workflow", localToolDescription("phone_use", "Full safety workflow"))
     }
 
 }

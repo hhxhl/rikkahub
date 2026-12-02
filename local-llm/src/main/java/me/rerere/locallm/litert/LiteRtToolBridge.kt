@@ -43,33 +43,40 @@ private const val TAG = "LiteRtToolDeclaration"
  */
 internal fun localToolDescription(name: String, cloudDescription: String): String = when (name) {
     "search_web" ->
-        "Search the web for current facts and news. Use returned titles/URLs; never invent results."
+        "搜索网页、查询最新消息。Search the web for current facts/news; use returned titles/URLs, never invent results."
     "scrape_web" ->
-        "Read a web page from its URL."
+        "读取指定网址的网页内容。"
     "get_time_info" ->
-        "Get the current device date, local time and timezone. Use for questions about now."
+        "查询当前日期、时间、时区。"
     "eval_javascript" ->
-        "Run ES2020 JavaScript for calculations. Last expression is result; console logs captured. No DOM/Node.js."
+        "计算数值、执行 ES2020 JavaScript。Last expression is result; console logs captured. No DOM/Node.js."
     "ask_user" ->
-        "Ask only for missing/ambiguous info or needed confirmation; not device actions. Returns answers by ID."
+        "向用户提问、澄清缺失信息、请求必要确认。Returns answers by ID."
     "chart_display" ->
-        "Display line/bar/scatter chart. Line/bar: values aligned with x_axis.data; no points. Scatter: numeric {x,y} points, no values/data. Line/bar X categorical, no range/log. Bar starts at 0; no min/max. Max 12 series, 2000 points each."
+        "绘制折线图、柱状图、散点图。Line/bar: values aligned with x_axis.data; no points. Scatter: numeric {x,y} points, no values/data. Line/bar X categorical, no range/log. Bar starts at 0; no min/max. Max 12 series, 2000 points each."
     "calendar" ->
-        "日程/事件管理，不打开日历App(use app_control). create(title,start); list calendars; query(begin/end/range); update/delete(event_id). ISO-8601; default calendar_id if omitted; write OK only on success=true."
+        "查询日程=query(begin/end/range)，新建日程=create(title,start)，修改/删除日程=update/delete(event_id)，列出日历=list。ISO-8601; default calendar_id if omitted; write OK only on success=true."
     "task" ->
-        "任务/提醒事项管理. create(title); list lists; query; update/delete/complete/reopen(task_id). ISO-8601; default list_id if omitted; write OK only on success=true."
+        "查询待办=query，新建待办=create(title)，修改/删除/完成/恢复待办=update/delete/complete/reopen(task_id)，列出任务列表=list。ISO-8601; default list_id if omitted; write OK only on success=true."
     "device_info" ->
-        "只读设备信息: 电池=battery, 音频=audio, Wi-Fi=wifi, 移动网络=mobile, 蓝牙=bluetooth, 位置=location(check age)."
+        "查询电量=battery、音频输出=audio、Wi-Fi连接状态=wifi、移动网络状态=mobile、蓝牙连接状态=bluetooth、当前位置=location(check age/source)."
     "device_control" ->
-        "开启/关闭手电筒(kind=torch,on=true/false); 调节音量=volume、亮度=brightness、静音/振动=ringer、勿扰=dnd. Setting brightness disables auto. Android 15+ DND app rule only."
+        "打开手电筒(kind=torch,on=true)，关闭手电筒(kind=torch,on=false)，调节/查询音量=volume、亮度=brightness、静音/振动=ringer、勿扰=dnd. Setting brightness disables auto. Android 15+ DND app rule only."
     "media_control" ->
-        "音乐播放=play, 暂停=pause, 下一首=next, 上一首=previous. Query/app only for play. Requests, not confirmed playback."
+        "播放音乐=play，暂停音乐=pause，下一首=next，上一首=previous. Query/app only for play. Requests, not confirmed playback."
     "alarm_control" ->
-        "闹钟/倒计时: set_alarm(time); dismiss_alarm(time OR label, or clock selects); snooze ringing alarm; set_timer(seconds). dismiss_timer: expired only; show_timers to cancel running timers. Report requests, not confirmed results."
+        "闹钟/倒计时: 设置闹钟=set_alarm(time)，关闭闹钟=dismiss_alarm(time OR label, or clock selects)，贪睡=snooze_alarm，查看闹钟=show_alarms，设置倒计时=set_timer(seconds)，查看倒计时=show_timers. dismiss_timer: expired only; show_timers to cancel running timers. Report requests, not confirmed results."
     "app_control" ->
-        "仅启动桌面应用(target=应用名/包名)。不控制设备硬件或系统功能开关。失败不重复调用。"
+        "打开App、启动App：打开日历、打开天气、打开相机、打开设置。target=应用名/包名。失败不重复调用。"
     "communication" ->
-        "联系人=lookup, 电话=dial, 短信=sms. Open dialer/SMS draft; user calls/sends. Multiple matches: ask, never guess."
+        "查找联系人=lookup，拨打电话=dial，编辑短信=sms. Open dialer/SMS draft; user calls/sends. Multiple matches: ask, never guess."
+    "clipboard_tool" ->
+        "读取剪贴板=read，复制文字到剪贴板=write(text)。仅在用户明确要求时写入。"
+    "text_to_speech" ->
+        "朗读文字、语音播报(text)。自然文本，无 Markdown；后台播放。"
+    "get_screen_time" ->
+        "查询应用使用时长、屏幕使用时间(range=today/week 或 begin/end)。ISO-8601/device timezone; usage access required."
+    // Phone-use and custom tools retain their original workflow and safety instructions.
     else -> cloudDescription
 }
 
