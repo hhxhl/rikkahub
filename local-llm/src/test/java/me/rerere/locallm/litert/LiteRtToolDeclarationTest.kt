@@ -355,8 +355,8 @@ class LiteRtToolDeclarationTest {
                 LiteRtTokenEstimator.estimateToolTokens(name, ascii),
             )
             assertEquals(
-                (nonAscii.count { it.code <= 0x7F } + 2) / 3 +
-                    (nonAscii.toByteArray(Charsets.UTF_8).size - nonAscii.count { it.code <= 0x7F } + 1) / 2 + overhead,
+                (2 * nonAscii.count { it.code <= 0x7F } +
+                    3 * (nonAscii.toByteArray(Charsets.UTF_8).size - nonAscii.count { it.code <= 0x7F }) + 5) / 6 + overhead,
                 LiteRtTokenEstimator.estimateToolTokens(name, nonAscii),
             )
         }

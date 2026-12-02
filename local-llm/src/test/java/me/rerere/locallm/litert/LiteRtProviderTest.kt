@@ -166,10 +166,13 @@ class LiteRtToolDeclarationBudgetTest {
     }
 
     @Test
-    fun `unknown and non ASCII declarations keep conservative accounting`() {
+    fun `unknown tools remain conservative and mixed built in declarations round once`() {
         assertEquals(74, LiteRtTokenEstimator.estimateToolTokens("custom_mcp", "a".repeat(100)))
         assertEquals(26, LiteRtTokenEstimator.estimateToolTokens("task", "a中"))
         assertEquals(26, LiteRtTokenEstimator.estimateToolTokens("task", "😀"))
+        assertEquals(27, LiteRtTokenEstimator.estimateToolTokens("task", "abc中"))
+        assertEquals(59, LiteRtTokenEstimator.estimateToolTokens("task", "a".repeat(100) + "中"))
+        assertEquals(76, LiteRtTokenEstimator.estimateToolTokens("custom_mcp", "a".repeat(100) + "中"))
     }
 
     @Test

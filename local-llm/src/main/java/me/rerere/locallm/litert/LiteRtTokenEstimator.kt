@@ -37,7 +37,8 @@ internal object LiteRtTokenEstimator {
         val estimated = if (name in COMPACT_TOOL_NAMES) {
             val ascii = json.count { it.code <= 0x7F }.toLong()
             val nonAscii = raw - ascii
-            (ascii + 2) / 3 + (nonAscii + 1) / 2
+            // Round the combined weighted estimate once, not each subtotal.
+            (2 * ascii + 3 * nonAscii + 5) / 6
         } else (raw + 1) / 2
         return (estimated + TOOL_OVERHEAD_TOKENS)
             .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
