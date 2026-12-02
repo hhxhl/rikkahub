@@ -2,7 +2,6 @@ package me.rerere.rikkahub.data.ai.tools.local
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
 import android.net.Uri
 import android.provider.MediaStore
@@ -117,42 +116,42 @@ internal fun relatedAppCandidates(target: String, apps: List<AppLookupCandidate>
             else -> null
         }
     }
-    return apps.filter { it.packageName !in PHONE_USE_BLOCKED_APPS }
+    return apps.filter { it.launchable && it.packageName !in PHONE_USE_BLOCKED_APPS }
         .mapNotNull { app -> rank(app)?.let { app to it } }
         .sortedWith(compareBy<Pair<AppLookupCandidate, Int>> { it.second }
-            .thenByDescending { it.first.launchable }.thenBy { it.first.packageName }.thenBy { it.first.name })
+            .thenBy { it.first.packageName }.thenBy { it.first.name })
         .map { it.first }.distinctBy { it.packageName }.take(5)
 }
 
 private fun resolveLaunchableApp(context: Context, target: String): String {
     val pm = context.packageManager
-    if (target.contains('.') && pm.getLaunchIntentForPackage(target) != null) return target
+    // The ordinary enabled Launcher entry set is the visibility boundary, even for
+    // exact package requests. Do not enumerate installed apps or disabled aliases.
     val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    val apps = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+    val apps = pm.queryIntentActivities(intent, 0).filter { info ->
+        val activity = info.activityInfo
+        activity.enabled && activity.exported && activity.applicationInfo.enabled &&
+            pm.getLaunchIntentForPackage(activity.packageName) != null
+    }
+    if (target.contains('.') && apps.any { it.activityInfo.packageName == target }) return target
     val exact = apps.filter { it.loadLabel(pm).toString().equals(target, ignoreCase = true) }
         .map { it.activityInfo.packageName }.distinct()
     if (exact.size == 1) return exact.single()
 
-    // Disabled aliases are diagnostic candidates only, if visible to this app.
-    // Do not change package visibility or attempt to start the hidden target activity.
-    val launchablePackages = apps.map { it.activityInfo.packageName }.toSet()
-    val disabled = runCatching {
-        pm.queryIntentActivities(intent, PackageManager.MATCH_ALL or PackageManager.MATCH_DISABLED_COMPONENTS)
-    }.getOrDefault(emptyList())
+    // Suggest only apps from the same enabled Launcher result set.
     fun candidate(info: ResolveInfo): AppLookupCandidate? = runCatching {
         val activity = info.activityInfo
         AppLookupCandidate(
             name = info.loadLabel(pm).toString(),
             applicationName = pm.getApplicationLabel(activity.applicationInfo).toString(),
             packageName = activity.packageName,
-            launchable = activity.packageName in launchablePackages &&
-                pm.getLaunchIntentForPackage(activity.packageName) != null,
+            launchable = true,
         )
     }.getOrNull()
-    val candidates = relatedAppCandidates(target, (apps + disabled).mapNotNull(::candidate))
+    val candidates = relatedAppCandidates(target, apps.mapNotNull(::candidate))
     throw AppLookupFailure(buildJsonObject {
-        put("error", if (exact.isEmpty()) "App not found or launcher entry unavailable" else "Multiple apps match")
-        put("code", if (exact.isEmpty()) "APP_NOT_FOUND_OR_HIDDEN" else "APP_AMBIGUOUS")
+        put("error", if (exact.isEmpty()) "No matching launcher app found" else "Multiple apps match")
+        put("code", if (exact.isEmpty()) "APP_NOT_FOUND" else "APP_AMBIGUOUS")
         put("target", target)
         put("candidates", buildJsonArray {
             candidates.forEach { app ->
@@ -163,10 +162,10 @@ private fun resolveLaunchableApp(context: Context, target: String): String {
                 })
             }
         })
-        put("message", if (candidates.any { it.launchable }) {
+        put("message", if (candidates.isNotEmpty()) {
             "Choose a launchable candidate by exact package if it is the intended app; otherwise ask the user. Do not repeat the failed arguments."
         } else {
-            "No matching launchable app is visible. It may be hidden or unavailable. Ask the user; do not repeat the failed arguments."
+            "No matching launcher app is available. Ask the user; do not repeat the failed arguments."
         })
     })
 }
