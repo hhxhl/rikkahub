@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.ai
 
 import android.content.Context
+import me.rerere.ai.core.MessageRole
+import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
@@ -13,7 +15,7 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.utils.applyPlaceholders
 import java.util.Locale
 
-/** 用快速模型生成会话的标题和聊天建议，只负责请求模型，写回会话由调用方处理 */
+/** 用快速模型手动生成会话标题和聊天建议；自动标题不调用模型。 */
 class ConversationMetaGenerator(
     private val context: Context,
     private val providerManager: ProviderManager,
@@ -83,4 +85,17 @@ class ConversationMetaGenerator(
         )
         return result.message.toText()
     }
+}
+
+/** Gallery-style automatic title: use real user text, never a model request or a synthetic checkpoint. */
+internal fun automaticConversationTitle(messages: List<UIMessage>): String? {
+    val first = messages.asSequence()
+        .filter { it.role == MessageRole.USER && !it.isSynthetic && !it.isContextCheckpoint }
+        .map { message ->
+            message.parts.filterIsInstance<UIMessagePart.Text>()
+                .joinToString(" ") { it.text }.replace(Regex("\\s+"), " ").trim()
+        }
+        .firstOrNull { it.isNotBlank() } ?: return null
+    val count = first.codePointCount(0, first.length)
+    return if (count > 30) first.substring(0, first.offsetByCodePoints(0, 30)) + "..." else first
 }

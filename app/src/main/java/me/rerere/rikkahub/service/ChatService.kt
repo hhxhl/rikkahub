@@ -47,6 +47,7 @@ import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.ChatTurnContext
 import me.rerere.rikkahub.data.ai.completedStepsInUserTurn
 import me.rerere.rikkahub.data.ai.ConversationMetaGenerator
+import me.rerere.rikkahub.data.ai.automaticConversationTitle
 import me.rerere.rikkahub.data.ai.MemoryConsolidationScheduler
 import me.rerere.rikkahub.data.ai.TranslationHandler
 import me.rerere.rikkahub.data.ai.mcp.McpManager
@@ -933,7 +934,12 @@ class ChatService(
             if (!force && !settings.enableAutoTitle) return@withLoadedSession
 
             runCatching {
-                val title = metaGenerator.generateTitle(settings, conversation)
+                val title = if (force) {
+                    metaGenerator.generateTitle(settings, conversation)
+                } else {
+                    automaticConversationTitle(conversation.currentMessages)
+                        ?: context.getString(R.string.history_page_new_conversation)
+                }
                 // 只写标题这一列：这时可能已经在生成下一轮，不能把还没生成完的内容一起落库。
                 // 生成期间会话被删除的话不写入
                 session.updateMetadata(
@@ -947,7 +953,7 @@ class ChatService(
                     error = it,
                     conversationId = conversationId,
                     title = context.getString(R.string.error_title_generate_title),
-                    solution = ChatErrorSolution.CheckFastModelSettings,
+                    solution = if (force) ChatErrorSolution.CheckFastModelSettings else null,
                 )
             }
         }
