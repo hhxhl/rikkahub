@@ -22,6 +22,7 @@ import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.locallm.litert.LiteRtProvider
+import me.rerere.locallm.litert.adaptLiteRtTools
 import me.rerere.rikkahub.data.ai.mcp.remoteMcpTools
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
@@ -89,7 +90,11 @@ class ChatTurnContext(
     val workspaceCwd: String?,
     val memories: List<MemoryFile>,
     val tools: List<Tool>,
-)
+) {
+    val modelTools: List<Tool> by lazy {
+        if (providerSetting is ProviderSetting.LiteRtLocal) adaptLiteRtTools(tools) else tools
+    }
+}
 
 /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
 class ChatRequestFactory(
@@ -182,7 +187,12 @@ class ChatRequestFactory(
             ),
             providerSetting = turn.providerSetting,
             messages = messages,
-            tools = turn.tools,
+            tools = if (turn.providerSetting is ProviderSetting.LiteRtLocal) {
+                // Keep original definitions executable for pre-upgrade pending approvals;
+                // only the atomic modelTools are declared to the LiteRT provider.
+                (turn.modelTools + turn.tools).distinctBy { it.name }
+            } else turn.tools,
+            modelTools = if (turn.providerSetting is ProviderSetting.LiteRtLocal) turn.modelTools else null,
             stream = turn.assistant.streamOutput,
             retry = if (turn.providerSetting is ProviderSetting.LiteRtLocal) RetryPolicy.NONE else turn.settings.retryPolicy(),
             initialSteps = initialSteps,
@@ -343,7 +353,7 @@ class ChatRequestFactory(
             temperature = assistant.temperature,
             topP = assistant.topP,
             maxTokens = assistant.maxTokens,
-            tools = turn.tools,
+            tools = turn.modelTools,
             reasoningLevel = assistant.reasoningLevel,
             customHeaders = buildList {
                 addAll(assistant.customHeaders)
