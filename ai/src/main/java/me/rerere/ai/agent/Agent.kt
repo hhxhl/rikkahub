@@ -26,8 +26,6 @@ data class AgentRequest(
     val retry: RetryPolicy = RetryPolicy.NONE,
     /** Model steps already completed in this same user turn before compression or approval. */
     val initialSteps: Int = 0,
-    /** Optional model-facing subset; execution still resolves the registered definitions. */
-    val modelTools: List<Tool>? = null,
 )
 
 /** 调用方在循环各个节点上的介入点 */
@@ -36,7 +34,7 @@ interface AgentHooks {
      * 每次请求模型之前调用，返回这一步实际发出的消息和参数，系统提示词、上下文裁剪、输入转换都在这里做。
      *
      * [messages] 是历史加上本轮的助手消息；第一步还没有内容时不包含它。
-     * 返回的 [StepRequest.params] 里的 tools 会被换成 [AgentRequest.modelTools]（默认 [AgentRequest.tools]）。
+     * 返回的 [StepRequest.params] 里的 tools 会被换成 [AgentRequest.tools]，声明给模型的工具和能执行的工具始终是同一份。
      */
     suspend fun prepareStep(messages: List<UIMessage>): StepRequest
 

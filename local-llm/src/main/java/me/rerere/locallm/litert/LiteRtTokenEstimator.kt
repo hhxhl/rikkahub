@@ -34,7 +34,7 @@ internal object LiteRtTokenEstimator {
         // Compact built-ins may contain short localized hints. Keep the ASCII
         // estimate at 3 bytes/token and charge non-ASCII UTF-8 bytes at 2.
         // Unknown tools retain the conservative estimate for their whole schema.
-        val estimated = if (name in COMPACT_TOOL_NAMES || name in atomicLiteRtToolNames) {
+        val estimated = if (name in COMPACT_TOOL_NAMES) {
             val ascii = json.count { it.code <= 0x7F }.toLong()
             val nonAscii = raw - ascii
             // Round the combined weighted estimate once, not each subtotal.
