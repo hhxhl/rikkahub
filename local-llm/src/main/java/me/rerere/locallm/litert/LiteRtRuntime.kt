@@ -563,12 +563,14 @@ class LiteRtRuntime(
                         try { current.conversation.close() } catch (_: Throwable) {}
                         try { current.engine.close() } catch (_: Throwable) {}
                         loaded = null
+                        android.util.Log.i("LiteRtRuntime", "perf: idleRelease=loaded idleMs=${now - current.lastUseAtMs}")
                     }
                 }
                 preloaded?.let { staged ->
                     if (now - staged.lastUseAtMs >= delay) {
                         try { staged.engine.close() } catch (_: Throwable) {}
                         preloaded = null
+                        android.util.Log.i("LiteRtRuntime", "perf: idleRelease=preloaded idleMs=${now - staged.lastUseAtMs}")
                     }
                 }
                 publishBackendStatus()
@@ -942,6 +944,7 @@ class LiteRtRuntime(
                 // Full reuse — Engine AND Conversation kept. The KV cache (and therefore
                 // [processed]) is left intact so the next streamTurns can warm-continue.
                 current.pendingStreamOwner = requestId
+                android.util.Log.i("LiteRtRuntime", "perf: request=$requestId engine=resident conversation=resident warmKv=${acceptedWarm != null}")
                 return@withLock LoadOutcome(
                     accelerator = accel,
                     visionEnabled = current.engineKey.supportImage,
@@ -975,6 +978,7 @@ class LiteRtRuntime(
             current.completedToolTurn = null
             current.pristineConversation = true
             current.pendingStreamOwner = requestId
+            android.util.Log.i("LiteRtRuntime", "perf: request=$requestId engine=resident conversation=recreated")
             return@withLock LoadOutcome(
                 accelerator = accel,
                 visionEnabled = current.engineKey.supportImage,
@@ -1011,6 +1015,7 @@ class LiteRtRuntime(
                     )
                     publishBackendStatus()
                     android.util.Log.i("LiteRtRuntime", "ensureLoaded: reused preloaded Engine")
+                    android.util.Log.i("LiteRtRuntime", "perf: request=$requestId engine=preloaded conversation=new")
                     armIdleTeardown()
                     return@withLock LoadOutcome(
                         accelerator = staged.engineKey.accelerator,
@@ -1507,6 +1512,19 @@ class LiteRtRuntime(
             // From this point onward native state may have changed, even if a send
             // throws or the user cancels before the first token arrives.
             instance.pristineConversation = false
+            val sendStartedNs = System.nanoTime()
+            val firstOutputLogged = java.util.concurrent.atomic.AtomicBoolean(false)
+            val firstTextLogged = java.util.concurrent.atomic.AtomicBoolean(false)
+            val perfMode = when {
+                nativeToolResults != null -> "tool-warm"
+                plan is TurnPlan.Warm -> "warm"
+                else -> "cold"
+            }
+            fun logFirstOutput(kind: String) {
+                if (firstOutputLogged.compareAndSet(false, true)) {
+                    android.util.Log.i("LiteRtRuntime", "perf: request=$requestId mode=$perfMode firstOutputMs=${(System.nanoTime() - sendStartedNs) / 1_000_000L} kind=$kind")
+                }
+            }
             try {
             conv.sendMessageAsync(
                 inputMessage,
@@ -1514,17 +1532,23 @@ class LiteRtRuntime(
                     override fun onMessage(message: Message) {
                         message.channels["thought"]?.let { thinking ->
                             if (thinking.isNotEmpty()) {
+                                logFirstOutput("thinking")
                                 onThinking?.invoke(thinking)
                                 trySendBlocking(StreamEvent.ThinkingDelta(thinking))
                             }
                         }
                         val text = message.toString()
                         if (text.isNotEmpty()) {
+                            logFirstOutput("text")
+                            if (firstTextLogged.compareAndSet(false, true)) {
+                                android.util.Log.i("LiteRtRuntime", "perf: request=$requestId mode=$perfMode firstTextMs=${(System.nanoTime() - sendStartedNs) / 1_000_000L}")
+                            }
                             responseBuilder.append(text)
                             trySendBlocking(StreamEvent.Delta(text))
                         }
                         val calls = message.toolCalls
                         if (calls.size > emittedToolCalls) {
+                            logFirstOutput("tool")
                             val fresh = calls.drop(emittedToolCalls).mapIndexed { i, call ->
                                 RuntimeToolCall(
                                     id = "litert-$requestId-tool-${emittedToolCalls + i}",
@@ -1538,6 +1562,7 @@ class LiteRtRuntime(
                         }
                     }
                     override fun onDone() {
+                        android.util.Log.i("LiteRtRuntime", "perf: request=$requestId mode=$perfMode generationMs=${(System.nanoTime() - sendStartedNs) / 1_000_000L} outputReceived=${firstOutputLogged.get()}")
                         val fullResponse = responseBuilder.toString()
                         // The Conversation's KV cache now holds [history…] + the assistant
                         // turn just generated. Record that so the NEXT call can warm-continue
