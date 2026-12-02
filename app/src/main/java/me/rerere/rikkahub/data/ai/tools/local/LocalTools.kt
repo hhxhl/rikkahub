@@ -38,6 +38,7 @@ class LocalTools(
 
     private val deviceInfoTool by lazy { buildDeviceTool(context, control = false) }
     private val deviceControlTool by lazy { buildDeviceTool(context, control = true) }
+    private val alarmControlTool by lazy { buildAlarmControlTool(context) }
 
     val phoneUseTool by lazy {
         buildPhoneUseTool(
@@ -87,6 +88,7 @@ class LocalTools(
         if (LocalToolOption.DeviceInfo in options) tools.add(deviceInfoTool)
         if (LocalToolOption.DeviceControl in options) tools.add(deviceControlTool)
         if (LocalToolOption.MediaControl in options) tools.add(buildMediaControlTool(context, defaultMusicApp))
+        if (LocalToolOption.AlarmControl in options) tools.add(alarmControlTool)
         // 不支持的渠道和系统版本上，之前在别处开过（比如导入的备份）也不提供
         if (options.contains(LocalToolOption.PhoneUse) && PhoneUseManager.isSupported) {
             tools.add(phoneUseTool)

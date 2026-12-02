@@ -1967,4 +1967,6 @@
   <string name="media_control_tool_title">媒體控制</string>
   <string name="media_control_tool_desc">呼叫其他音樂應用程式播放、暫停及切歌</string>
   <string name="media_control_default_app">預設音樂應用程式（名稱或套件名稱，可留空）</string>
+  <string name="alarm_control_tool_title">鬧鐘管理</string>
+  <string name="alarm_control_tool_desc">呼叫系統時鐘設定、關閉鬧鐘、稍後提醒及倒數計時</string>
 </resources>

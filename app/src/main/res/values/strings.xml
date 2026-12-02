@@ -1982,4 +1982,6 @@
   <string name="media_control_tool_title">Media control</string>
   <string name="media_control_tool_desc">Request playback, pause or track changes in external media apps</string>
   <string name="media_control_default_app">Default music app (name or package; optional)</string>
+  <string name="alarm_control_tool_title">Alarm management</string>
+  <string name="alarm_control_tool_desc">Set or dismiss alarms, snooze and start timers in the system clock app</string>
 </resources>

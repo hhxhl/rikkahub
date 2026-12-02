@@ -346,6 +346,12 @@ private fun AssistantLocalToolContent(
                     }
                 },
             )
+            toolItem(
+                option = LocalToolOption.AlarmControl,
+                icon = HugeIcons.Clock01,
+                title = R.string.alarm_control_tool_title,
+                description = R.string.alarm_control_tool_desc,
+            )
             // 只有 github 渠道的 Android 11 及以上才有
             if (PhoneUseManager.isSupported) {
                 toolItem(

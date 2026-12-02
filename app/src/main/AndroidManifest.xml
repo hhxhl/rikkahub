@@ -33,6 +33,27 @@
 
   <queries>
     <intent>
+      <action android:name="android.intent.action.SET_ALARM" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.DISMISS_ALARM" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.SNOOZE_ALARM" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.SHOW_ALARMS" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.SET_TIMER" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.DISMISS_TIMER" />
+    </intent>
+    <intent>
+      <action android:name="android.intent.action.SHOW_TIMERS" />
+    </intent>
+    <intent>
       <action android:name="android.media.action.MEDIA_PLAY_FROM_SEARCH" />
     </intent>
     <provider android:authorities="ws.xsoh.etar.tasks" />
@@ -56,6 +77,7 @@
     </intent>
   </queries>
 
+  <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
