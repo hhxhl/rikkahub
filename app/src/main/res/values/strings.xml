@@ -1982,5 +1982,4 @@
   <string name="media_control_tool_title">Media control</string>
   <string name="media_control_tool_desc">Request playback, pause or track changes in external media apps</string>
   <string name="media_control_default_app">Default music app (name or package; optional)</string>
-  <string name="device_legacy_partial">Only previously enabled functions are available. Turn off and on to enable the full group.</string>
 </resources>

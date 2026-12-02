@@ -4,20 +4,6 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DeviceToolsTest {
-    @Test fun legacyOptionsDoNotExpandCapabilities() {
-        val old = listOf(LocalToolOption.DeviceBattery, LocalToolOption.DeviceVolume)
-        assertEquals(listOf("battery"), deviceKinds(old, LocalToolOption.DeviceInfo))
-        assertEquals(listOf("volume"), deviceKinds(old, LocalToolOption.DeviceControl))
-        assertTrue(isPartialDeviceGroup(old, LocalToolOption.DeviceControl))
-        assertTrue(isLocalToolEnabled(old, LocalToolOption.DeviceInfo))
-        val disabled = setLocalToolEnabled(old, LocalToolOption.DeviceControl, false)
-        assertEquals(emptyList<String>(), deviceKinds(disabled, LocalToolOption.DeviceControl))
-        assertEquals(listOf("battery"), deviceKinds(disabled, LocalToolOption.DeviceInfo))
-        val enabled = setLocalToolEnabled(disabled, LocalToolOption.DeviceControl, true)
-        assertEquals(listOf("volume", "brightness", "torch"), deviceKinds(enabled, LocalToolOption.DeviceControl))
-        assertFalse(isPartialDeviceGroup(enabled, LocalToolOption.DeviceControl))
-    }
-
     @Test fun relativeAndAbsoluteDeviceLevelsRespectHardwareBounds() {
         assertEquals(5, deviceLevel(2, 0, 10, 50, null))
         assertEquals(3, deviceLevel(2, 0, 10, null, 1))

@@ -1984,5 +1984,4 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="media_control_tool_title">媒体控制</string>
   <string name="media_control_tool_desc">调用其他音乐应用播放、暂停和切歌</string>
   <string name="media_control_default_app">默认音乐应用（名称或包名，可留空）</string>
-  <string name="device_legacy_partial">仅保留旧配置中已启用的功能；关闭后重新开启即可启用全部功能。</string>
 </resources>

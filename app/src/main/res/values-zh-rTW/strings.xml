@@ -1967,5 +1967,4 @@
   <string name="media_control_tool_title">媒體控制</string>
   <string name="media_control_tool_desc">呼叫其他音樂應用程式播放、暫停及切歌</string>
   <string name="media_control_default_app">預設音樂應用程式（名稱或套件名稱，可留空）</string>
-  <string name="device_legacy_partial">僅保留舊設定中已啟用的功能；關閉後重新開啟即可啟用全部功能。</string>
 </resources>

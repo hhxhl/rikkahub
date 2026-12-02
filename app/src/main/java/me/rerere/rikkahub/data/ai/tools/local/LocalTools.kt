@@ -36,6 +36,9 @@ class LocalTools(
 
     val chartDisplayTool by lazy { buildChartDisplayTool() }
 
+    private val deviceInfoTool by lazy { buildDeviceTool(context, control = false) }
+    private val deviceControlTool by lazy { buildDeviceTool(context, control = true) }
+
     val phoneUseTool by lazy {
         buildPhoneUseTool(
             ownPackageName = context.packageName,
@@ -81,10 +84,8 @@ class LocalTools(
         if (options.contains(LocalToolOption.ChartDisplay)) {
             tools.add(chartDisplayTool)
         }
-        val infoKinds = deviceKinds(options, LocalToolOption.DeviceInfo)
-        val controlKinds = deviceKinds(options, LocalToolOption.DeviceControl)
-        if (infoKinds.isNotEmpty()) tools.add(buildDeviceTool(context, infoKinds, control = false))
-        if (controlKinds.isNotEmpty()) tools.add(buildDeviceTool(context, controlKinds, control = true))
+        if (LocalToolOption.DeviceInfo in options) tools.add(deviceInfoTool)
+        if (LocalToolOption.DeviceControl in options) tools.add(deviceControlTool)
         if (LocalToolOption.MediaControl in options) tools.add(buildMediaControlTool(context, defaultMusicApp))
         // 不支持的渠道和系统版本上，之前在别处开过（比如导入的备份）也不提供
         if (options.contains(LocalToolOption.PhoneUse) && PhoneUseManager.isSupported) {

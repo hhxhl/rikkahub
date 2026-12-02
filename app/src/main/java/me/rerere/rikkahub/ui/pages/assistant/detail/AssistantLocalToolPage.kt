@@ -45,9 +45,6 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.Screen
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.ai.tools.local.LocalToolOption
-import me.rerere.rikkahub.data.ai.tools.local.isLocalToolEnabled
-import me.rerere.rikkahub.data.ai.tools.local.isPartialDeviceGroup
-import me.rerere.rikkahub.data.ai.tools.local.setLocalToolEnabled
 import me.rerere.rikkahub.data.ai.tools.local.TASK_READ_PERMISSION
 import me.rerere.rikkahub.data.ai.tools.local.TASK_WRITE_PERMISSION
 import me.rerere.rikkahub.data.ai.tools.local.isTaskProviderAvailable
@@ -198,7 +195,11 @@ private fun AssistantLocalToolContent(
             calendarPermissionState.requestPermissions()
             return
         }
-        val newLocalTools = setLocalToolEnabled(assistant.localTools, option, enabled)
+        val newLocalTools = if (enabled) {
+            (assistant.localTools + option).distinct()
+        } else {
+            assistant.localTools - option
+        }
         onUpdate(assistant.copy(localTools = newLocalTools))
     }
 
@@ -208,7 +209,7 @@ private fun AssistantLocalToolContent(
         title: @Composable () -> Unit,
         description: @Composable () -> Unit,
     ) {
-        val checked = isLocalToolEnabled(assistant.localTools, option)
+        val checked = option in assistant.localTools
         switchItem(
             checked = checked,
             onCheckedChange = { toggleLocalTool(option, it) },
@@ -228,12 +229,7 @@ private fun AssistantLocalToolContent(
                     },
                 )
             },
-            supportingContent = {
-                description()
-                if (isPartialDeviceGroup(assistant.localTools, option)) {
-                    Text(stringResource(R.string.device_legacy_partial))
-                }
-            },
+            supportingContent = description,
             headlineContent = title,
         )
     }
