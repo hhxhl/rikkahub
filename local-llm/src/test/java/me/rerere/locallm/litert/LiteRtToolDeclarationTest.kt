@@ -111,38 +111,94 @@ class LiteRtToolDeclarationTest {
     }
 
     @Test
-    fun `all formerly compacted tools preserve shared descriptions and full nested schemas`() {
+    fun `known tool compaction only changes reviewed prose and never schema constraints`() {
         val names = listOf(
             "search_web", "scrape_web", "get_time_info", "eval_javascript", "ask_user",
             "chart_display", "calendar", "task", "device_info", "device_control",
             "media_control", "alarm_control", "app_control", "communication",
-            "clipboard_tool", "text_to_speech", "get_screen_time", "phone_use", "custom_mcp",
+            "clipboard_tool", "text_to_speech", "get_screen_time",
         )
         val properties = Json.parseToJsonElement(
-            """{"action":{"type":"string","description":"Full action description","enum":["list","create"]},"query":{"type":"string","description":"Concise search keywords, not a full sentence. Keep this original wording."},"target":{"type":"string","description":"Exact app label or package."},"questions":{"type":"array","description":"Questions description","items":{"type":"object","properties":{"id":{"type":"string","description":"Question identifier"},"selection_type":{"type":"string","enum":["single","multi"],"description":"Full selection semantics"}},"required":["id"]}},"future":{"type":"integer","minimum":1,"description":"Future parameter"}}"""
+            """{"action":{"type":"string","description":"Full action description","enum":["list","create"]},"query":{"type":"string","description":"Concise search keywords, not a full sentence. Use focused keywords and preserve names in the language of sources."},"target":{"type":"string","description":"Exact app name or package. Copy user wording. Do not translate or invent package names."},"questions":{"type":"array","description":"Questions description","items":{"type":"object","properties":{"id":{"type":"string","description":"Question identifier"},"selection_type":{"type":"string","enum":["single","multi"],"description":"Full selection semantics with custom text allowed"}},"required":["id"]}},"description":{"type":"string","description":"Notes field"},"future":{"type":"integer","minimum":1,"description":"Future parameter"}}"""
         ).jsonObject
         val schema = InputSchema.Obj(properties, listOf("action"))
         for (name in names) {
-            val source = tool(name, "Complete original description for $name; example.com and full guidance.", schema)
-            val declaration = describe(source)
-            val params = declaration["parameters"]!!.jsonObject
-            assertEquals(name, declaration["name"]!!.jsonPrimitive.content)
-            assertEquals(source.description, declaration["description"]!!.jsonPrimitive.content)
-            assertEquals(properties, params["properties"])
+            val originalText = "Complete original description for $name. " + "Detailed prose. ".repeat(100)
+            val source = tool(name, originalText, schema)
+            val declaration = LiteRtToolDeclaration(source)
+            val raw = Json.parseToJsonElement(declaration.originalDeclarationJson).jsonObject
+            val compact = Json.parseToJsonElement(declaration.declarationJson).jsonObject
+            val params = compact["parameters"]!!.jsonObject
+            assertEquals(name, compact["name"]!!.jsonPrimitive.content)
+            assertEquals(originalText, raw["description"]!!.jsonPrimitive.content)
+            assertEquals(originalText, source.description)
+            assertEquals(properties, raw["parameters"]!!.jsonObject["properties"])
+            assertEquals(properties["future"], params["properties"]!!.jsonObject["future"])
             assertEquals(listOf("action"), params["required"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(withoutSchemaProse(raw["parameters"]!!.jsonObject), withoutSchemaProse(params))
+            assertTrue(declaration.declarationJson.toByteArray(Charsets.UTF_8).size < declaration.originalDeclarationJson.toByteArray(Charsets.UTF_8).size)
+            assertTrue(LiteRtTokenEstimator.estimateToolTokens(name, declaration.declarationJson) <=
+                LiteRtTokenEstimator.estimateToolTokens(name, declaration.originalDeclarationJson))
+        }
+    }
+
+    private fun withoutSchemaProse(schema: JsonObject): JsonObject = JsonObject(schema.mapNotNull { (key, value) ->
+        when {
+            key == "description" -> null
+            key == "properties" && value is JsonObject -> key to JsonObject(value.mapValues { (_, field) ->
+                if (field is JsonObject) withoutSchemaProse(field) else field
+            })
+            key == "items" && value is JsonObject -> key to withoutSchemaProse(value)
+            else -> key to value
+        }
+    }.toMap())
+
+    @Test
+    fun `unknown and phone automation declarations are unchanged`() {
+        for (name in listOf("phone_use", "custom_mcp", "termux_run_command")) {
+            val declaration = LiteRtToolDeclaration(tool(name = name, description = "Full safety workflow. ".repeat(100)))
+            assertEquals(declaration.originalDeclarationJson, declaration.declarationJson)
         }
     }
 
     @Test
-    fun `app declaration keeps the shared single target schema unchanged`() {
-        val properties = Json.parseToJsonElement(
-            """{"target":{"type":"string","description":"Exact app name or package."}}"""
+    fun `compaction keeps unknown search parameter semantics and never expands tiny declarations`() {
+        val props = Json.parseToJsonElement(
+            """{"query":{"type":"string","description":"Provider-specific query grammar"},"custom":{"type":"string","description":"Provider-specific flag"}}"""
         ).jsonObject
-        val source = tool("app_control", "Open a visible Launcher app.", InputSchema.Obj(properties, listOf("target")))
+        val search = LiteRtToolDeclaration(tool("search_web", "Search", InputSchema.Obj(props, listOf("query"))))
+        assertEquals(search.originalDeclarationJson, search.declarationJson)
+        val expanded = LiteRtToolDeclaration(tool("search_web", "Long search description. ".repeat(100), InputSchema.Obj(props)))
+        assertEquals(props, Json.parseToJsonElement(expanded.declarationJson).jsonObject["parameters"]!!.jsonObject["properties"])
+    }
+
+    @Test
+    fun `compaction uses one original schema snapshot`() {
+        var calls = 0
+        val original = tool("calendar", "Long event description. ".repeat(100)).copy(
+            parameters = { calls++; InputSchema.Obj(buildJsonObject {}) },
+        )
+        val declaration = LiteRtToolDeclaration(original)
+        declaration.originalDeclarationJson
+        declaration.declarationJson
+        declaration.getToolDescriptionJsonString()
+        assertEquals(1, calls)
+    }
+
+    @Test
+    fun `app compaction keeps original language and known package restrictions`() {
+        val properties = Json.parseToJsonElement(
+            """{"target":{"type":"string","description":"App name exactly as written by user; do not translate. Exact known package also allowed; never invent one."}}"""
+        ).jsonObject
+        val source = tool("app_control", "Open a visible Launcher app. Copy the requested app name verbatim. Use a known exact package only; on failure choose the intended candidate or ask. Never repeat failed arguments.", InputSchema.Obj(properties, listOf("target")))
         val declaration = describe(source)
         val params = declaration["parameters"]!!.jsonObject
-        assertEquals(source.description, declaration["description"]!!.jsonPrimitive.content)
-        assertEquals(properties, params["properties"])
+        val target = params["properties"]!!.jsonObject["target"]!!.jsonObject["description"]!!.jsonPrimitive.content
+        assertTrue(target.contains("verbatim"))
+        assertTrue(target.contains("known exact package"))
+        assertTrue(target.contains("No translation/guess"))
+        assertEquals(setOf("target"), params["properties"]!!.jsonObject.keys)
         assertEquals(listOf("target"), params["required"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals(withoutSchemaProse(Json.parseToJsonElement(LiteRtToolDeclaration(source).originalDeclarationJson).jsonObject["parameters"]!!.jsonObject), withoutSchemaProse(params))
     }
 }

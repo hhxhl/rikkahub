@@ -43,12 +43,18 @@ internal class LiteRtToolDeclaration(private val tool: RikkaTool) : OpenApiTool 
      * The rendered declaration. Built once: [LiteRtProvider] measures its length to fit the
      * tool set inside the model's context budget, and the SDK then asks for the same string.
      */
-    val declarationJson: String by lazy {
+    private val originalDeclaration: JsonObject by lazy {
         buildJsonObject {
             put("name", tool.name)
             put("description", tool.description)
             put("parameters", parametersSchema())
-        }.toString()
+        }
+    }
+
+    // Both measurements come from one schema snapshot, including dynamic providers.
+    val originalDeclarationJson: String by lazy { originalDeclaration.toString() }
+    val declarationJson: String by lazy {
+        compactLiteRtDeclaration(tool.name, originalDeclaration).toString()
     }
 
     override fun getToolDescriptionJsonString(): String = declarationJson

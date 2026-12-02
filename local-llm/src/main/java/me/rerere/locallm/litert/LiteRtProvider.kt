@@ -352,24 +352,40 @@ class LiteRtProvider(
         )
         var toolTokensUsed = 0
         var toolJsonBytesUsed = 0
+        var requestedRawBytes = 0L
+        var requestedCompactBytes = 0L
+        var requestedRawTokens = 0L
+        var requestedCompactTokens = 0L
+        var loadedRawBytes = 0L
+        var loadedRawTokens = 0L
         val droppedTools = mutableListOf<String>()
         val toolCapable = ModelAbility.TOOL in params.model.abilities ||
             LiteRtModelMetadata.canDeclareTools(params.model.modelId, LiteRtModelMetadata.inspect(java.io.File(modelPath))?.tools)
         if (!toolCapable) droppedTools += params.tools.map { it.name }
         val declarations = (if (toolCapable) params.tools else emptyList()).mapNotNull { tool ->
             val declaration = LiteRtToolDeclaration(tool)
+            val raw = declaration.originalDeclarationJson
             val json = declaration.declarationJson
+            val rawBytes = raw.toByteArray(Charsets.UTF_8).size
             val jsonBytes = json.toByteArray(Charsets.UTF_8).size
+            val rawCost = LiteRtTokenEstimator.estimateToolTokens(tool.name, raw)
             val cost = LiteRtTokenEstimator.estimateToolTokens(tool.name, json)
+            requestedRawBytes += rawBytes
+            requestedCompactBytes += jsonBytes
+            requestedRawTokens += rawCost
+            requestedCompactTokens += cost
             val fits = cost <= toolTokenBudget - toolTokensUsed
             Log.i(TAG, "tool declaration: ${tool.name} json=${jsonBytes}B " +
-                "estimatedTokens=${cost}t status=${if (fits) "loaded" else "skipped"}")
+                "estimatedTokens=${cost}t original=${rawBytes}B/${rawCost}t " +
+                "saved=${rawBytes - jsonBytes}B/${rawCost - cost}t status=${if (fits) "loaded" else "skipped"}")
             if (!fits) {
                 droppedTools += tool.name
                 null
             } else {
                 toolTokensUsed += cost
                 toolJsonBytesUsed += jsonBytes
+                loadedRawBytes += rawBytes
+                loadedRawTokens += rawCost
                 declaration
             }
         }
@@ -383,6 +399,13 @@ class LiteRtProvider(
                     "(json=${toolJsonBytesUsed}B, overhead=${nativeTools.size * LiteRtTokenEstimator.TOOL_OVERHEAD_TOKENS}t, " +
                     "context ${contextTokens}t, threshold ${toolThreshold}t, tool budget ${toolBudgetPercent}%)",
             )
+        }
+        if (toolCapable && params.tools.isNotEmpty()) {
+            Log.i(TAG, "tool compaction: requested original=${requestedRawBytes}B/${requestedRawTokens}t " +
+                "compact=${requestedCompactBytes}B/${requestedCompactTokens}t " +
+                "saved=${requestedRawBytes - requestedCompactBytes}B/${requestedRawTokens - requestedCompactTokens}t; " +
+                "loaded original=${loadedRawBytes}B/${loadedRawTokens}t " +
+                "compact=${toolJsonBytesUsed}B/${toolTokensUsed}t (estimated)")
         }
         // Never drop tools silently: an assistant with a large enabled set on a small model
         // loses real capability here, and that has to be visible when debugging why the
