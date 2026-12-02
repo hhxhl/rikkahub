@@ -345,7 +345,7 @@ class LiteRtToolDeclarationTest {
 
     @Test
     fun `compact device tool estimates use three ASCII bytes per token`() {
-        val names = listOf("device_info", "device_control", "media_control", "alarm_control")
+        val names = listOf("device_info", "device_control", "media_control", "alarm_control", "app_control", "communication")
         val ascii = """{"type":"object"}"""
         val nonAscii = """{"label":"闹钟"}"""
         val overhead = LiteRtTokenEstimator.TOOL_OVERHEAD_TOKENS
@@ -363,6 +363,24 @@ class LiteRtToolDeclarationTest {
             (ascii.toByteArray(Charsets.UTF_8).size + 1) / 2 + overhead,
             LiteRtTokenEstimator.estimateToolTokens("unknown_tool", ascii),
         )
+    }
+
+    @Test
+    fun `app and communication compact declarations keep required fields and enums`() {
+        for (name in listOf("app_control", "communication")) {
+            val props = Json.parseToJsonElement("""{"action":{"type":"string","enum":["test"],"description":"Full action description"},"target":{"type":"string","description":"Full target description"},"future":{"type":"integer","minimum":1,"description":"Unknown field"}}""").jsonObject
+            val schema = InputSchema.Obj(props, listOf("action", "target"))
+            val t = tool(name, "Online description", schema)
+            val params = describe(t)["parameters"]!!.jsonObject
+            val compact = params["properties"]!!.jsonObject
+            assertEquals(props["action"]!!.jsonObject["enum"], compact["action"]!!.jsonObject["enum"])
+            assertEquals(props["future"], compact["future"])
+            assertEquals(listOf("action", "target"), params["required"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals("Online description", t.description)
+            assertEquals("Full target description", props["target"]!!.jsonObject["description"]!!.jsonPrimitive.content)
+        }
+        assertTrue(localToolDescription("communication", "").contains("never guess"))
+        assertTrue(localToolDescription("device_control", "").contains("DND app rule only"))
     }
 
 }

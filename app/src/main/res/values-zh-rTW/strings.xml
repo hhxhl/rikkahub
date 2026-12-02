@@ -1961,12 +1961,23 @@
     <string name="chat_message_local_yes">是</string>
     <string name="chat_message_local_no">無</string>
   <string name="device_info_group_title">裝置資訊</string>
-  <string name="device_info_group_desc">查詢電池、音訊、Wi-Fi 和行動網路資訊</string>
+  <string name="device_info_group_desc">查詢電池、音訊、Wi-Fi、行動網路、藍牙和位置</string>
   <string name="device_control_group_title">裝置控制</string>
-  <string name="device_control_group_desc">查詢或調整音量、亮度，控制手電筒</string>
+  <string name="device_control_group_desc">調整音量、亮度、鈴聲、勿擾模式及手電筒</string>
   <string name="media_control_tool_title">媒體控制</string>
   <string name="media_control_tool_desc">呼叫其他音樂應用程式播放、暫停及切歌</string>
   <string name="media_control_default_app">預設音樂應用程式（名稱或套件名稱，可留空）</string>
   <string name="alarm_control_tool_title">鬧鐘管理</string>
   <string name="alarm_control_tool_desc">呼叫系統時鐘設定、關閉鬧鐘、稍後提醒及倒數計時</string>
+  <string name="app_control_tool_title">應用程式控制</string>
+  <string name="app_control_tool_desc">開啟應用程式、系統設定、地圖導航及相機</string>
+  <string name="communication_tool_title">通訊管理</string>
+  <string name="communication_tool_desc">查詢聯絡人、開啟撥號或編輯簡訊，通話及傳送由你確認</string>
+  <string name="tool_contacts_permission">授權聯絡人</string>
+  <string name="tool_contacts_permission_desc">依請求查詢聯絡人及號碼；工具結果可能傳送給目前模型</string>
+  <string name="tool_location_permission">授權位置</string>
+  <string name="tool_location_permission_desc">依請求查詢裝置座標；工具結果可能傳送給目前模型</string>
+  <string name="tool_bluetooth_permission">授權附近裝置</string>
+  <string name="tool_bluetooth_permission_desc">查詢藍牙狀態</string>
+  <string name="tool_dnd_permission">授權勿擾模式</string>
 </resources>

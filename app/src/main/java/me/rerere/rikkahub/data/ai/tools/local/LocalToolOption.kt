@@ -54,6 +54,14 @@ sealed class LocalToolOption {
     data object AlarmControl : LocalToolOption()
 
     @Serializable
+    @SerialName("app_control")
+    data object AppControl : LocalToolOption()
+
+    @Serializable
+    @SerialName("communication")
+    data object Communication : LocalToolOption()
+
+    @Serializable
     @SerialName("phone_use")
     data object PhoneUse : LocalToolOption()
 }

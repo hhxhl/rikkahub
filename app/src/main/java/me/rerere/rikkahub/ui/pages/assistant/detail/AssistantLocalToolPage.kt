@@ -1,6 +1,10 @@
 package me.rerere.rikkahub.ui.pages.assistant.detail
 
 import android.Manifest
+import android.app.NotificationManager
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -58,6 +62,7 @@ import me.rerere.rikkahub.ui.components.ui.CardGroupIcon
 import me.rerere.rikkahub.ui.components.ui.CardGroupScope
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionInfo
 import me.rerere.rikkahub.ui.components.ui.permission.PermissionManager
+import me.rerere.rikkahub.ui.components.ui.permission.PermissionStatus
 import me.rerere.rikkahub.ui.components.ui.permission.rememberPermissionState
 import me.rerere.rikkahub.ui.components.ui.switchItem
 import me.rerere.rikkahub.ui.context.LocalNavController
@@ -169,6 +174,43 @@ private fun AssistantLocalToolContent(
     }
     val taskPermissionState = rememberPermissionState(taskPermissions)
     PermissionManager(permissionState = taskPermissionState)
+
+    val contactsPermission = rememberPermissionState(
+        permission = Manifest.permission.READ_CONTACTS,
+        displayName = { Text(stringResource(R.string.tool_contacts_permission)) },
+        usage = { Text(stringResource(R.string.tool_contacts_permission_desc)) },
+    )
+    PermissionManager(contactsPermission)
+    val locationPermission = rememberPermissionState(
+        permissions = setOf(
+            PermissionInfo(
+                permission = Manifest.permission.ACCESS_COARSE_LOCATION,
+                displayName = { Text(stringResource(R.string.tool_location_permission)) },
+                usage = { Text(stringResource(R.string.tool_location_permission_desc)) },
+            ),
+            PermissionInfo(
+                permission = Manifest.permission.ACCESS_FINE_LOCATION,
+                displayName = { Text(stringResource(R.string.tool_location_permission)) },
+                usage = { Text(stringResource(R.string.tool_location_permission_desc)) },
+            ),
+        ),
+    )
+    PermissionManager(locationPermission)
+    val bluetoothPermission = rememberPermissionState(
+        permissions = if (Build.VERSION.SDK_INT >= 31) setOf(
+            PermissionInfo(
+                permission = Manifest.permission.BLUETOOTH_CONNECT,
+                displayName = { Text(stringResource(R.string.tool_bluetooth_permission)) },
+                usage = { Text(stringResource(R.string.tool_bluetooth_permission_desc)) },
+            ),
+        ) else emptySet(),
+    )
+    PermissionManager(bluetoothPermission)
+    var dndAccess by remember { mutableStateOf(context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted) }
+    LifecycleResumeEffect(Unit) {
+        dndAccess = context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted
+        onPauseOrDispose {}
+    }
 
     fun toggleLocalTool(option: LocalToolOption, enabled: Boolean) {
         // 没有悬浮窗就看不到 AI 在做什么、也不方便随时停下，先去把它打开，这次不开启工具
@@ -319,14 +361,43 @@ private fun AssistantLocalToolContent(
             toolItem(
                 option = LocalToolOption.DeviceInfo,
                 icon = HugeIcons.SmartPhone01,
-                title = R.string.device_info_group_title,
-                description = R.string.device_info_group_desc,
+                title = { Text(stringResource(R.string.device_info_group_title)) },
+                description = {
+                    Column {
+                        Text(stringResource(R.string.device_info_group_desc))
+                        if (LocalToolOption.DeviceInfo in assistant.localTools) {
+                            if (locationPermission.permissionStates[Manifest.permission.ACCESS_COARSE_LOCATION] != PermissionStatus.Granted &&
+                                locationPermission.permissionStates[Manifest.permission.ACCESS_FINE_LOCATION] != PermissionStatus.Granted
+                            ) {
+                                TextButton(onClick = { locationPermission.requestPermissions() }) {
+                                    Text(stringResource(R.string.tool_location_permission))
+                                }
+                            }
+                            if (!bluetoothPermission.allPermissionsGranted) {
+                                TextButton(onClick = { bluetoothPermission.requestPermissions() }) {
+                                    Text(stringResource(R.string.tool_bluetooth_permission))
+                                }
+                            }
+                        }
+                    }
+                },
             )
             toolItem(
                 option = LocalToolOption.DeviceControl,
                 icon = HugeIcons.SmartPhone01,
-                title = R.string.device_control_group_title,
-                description = R.string.device_control_group_desc,
+                title = { Text(stringResource(R.string.device_control_group_title)) },
+                description = {
+                    Column {
+                        Text(stringResource(R.string.device_control_group_desc))
+                        if (LocalToolOption.DeviceControl in assistant.localTools && !dndAccess) {
+                            TextButton(onClick = {
+                                context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+                            }) {
+                                Text(stringResource(R.string.tool_dnd_permission))
+                            }
+                        }
+                    }
+                },
             )
             toolItem(
                 option = LocalToolOption.MediaControl,
@@ -351,6 +422,27 @@ private fun AssistantLocalToolContent(
                 icon = HugeIcons.Clock01,
                 title = R.string.alarm_control_tool_title,
                 description = R.string.alarm_control_tool_desc,
+            )
+            toolItem(
+                option = LocalToolOption.AppControl,
+                icon = HugeIcons.SmartPhone01,
+                title = R.string.app_control_tool_title,
+                description = R.string.app_control_tool_desc,
+            )
+            toolItem(
+                option = LocalToolOption.Communication,
+                icon = HugeIcons.MessageQuestion,
+                title = { Text(stringResource(R.string.communication_tool_title)) },
+                description = {
+                    Column {
+                        Text(stringResource(R.string.communication_tool_desc))
+                        if (LocalToolOption.Communication in assistant.localTools && !contactsPermission.allPermissionsGranted) {
+                            TextButton(onClick = { contactsPermission.requestPermissions() }) {
+                                Text(stringResource(R.string.tool_contacts_permission))
+                            }
+                        }
+                    }
+                },
             )
             // 只有 github 渠道的 Android 11 及以上才有
             if (PhoneUseManager.isSupported) {

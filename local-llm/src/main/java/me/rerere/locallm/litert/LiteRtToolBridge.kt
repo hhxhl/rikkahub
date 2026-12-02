@@ -59,13 +59,17 @@ internal fun localToolDescription(name: String, cloudDescription: String): Strin
     "task" ->
         "Tasks: create(title); list lists; query; update/delete/complete/reopen(task_id). ISO-8601. Omit list_id for default. Write OK only on success=true."
     "device_info" ->
-        "Read battery, audio outputs/ringer, Wi-Fi, mobile network."
+        "Read battery, audio, Wi-Fi, mobile, Bluetooth, location (check age)."
     "device_control" ->
-        "Volume/brightness: query or set; setting brightness disables auto. Torch: on/off."
+        "Volume/brightness: query or set; setting brightness disables auto. Torch, ringer, DND. Android 15+ DND app rule only."
     "media_control" ->
         "Play/pause/next/previous external media. Query/app only for play. Requests, not confirmed playback."
     "alarm_control" ->
         "System clock: set_alarm(time); dismiss_alarm(time OR label, or clock selects); snooze ringing alarm; set_timer(seconds). dismiss_timer: expired only; show_timers to cancel running timers. Report requests, not confirmed results."
+    "app_control" ->
+        "Open app, settings, map/navigation, camera/video UI; navigation may fall back to map search."
+    "communication" ->
+        "Find contact; open dialer or SMS draft. User calls/sends. Multiple matches: ask, never guess."
     else -> cloudDescription
 }
 
@@ -99,12 +103,22 @@ internal fun localToolProperties(name: String, properties: JsonObject): JsonObje
             "percent" to "Absolute 0-100; omit both to query",
             "delta" to "Relative -100..100 points; no percent",
             "stream" to "Volume only; default media",
-            "on" to "Required for torch",
+            "on" to "Required for torch; DND omit to query",
+            "mode" to "Ringer only; omit to query",
         )
         "media_control" -> mapOf(
             "action" to null,
             "query" to "Song/artist; play only",
             "app" to "App label/package; play only; default configured app",
+        )
+        "app_control" -> mapOf(
+            "action" to null,
+            "target" to "App name/package, destination, or settings: general,wifi,bluetooth,mobile,airplane,location,sound,display,battery,dnd,apps",
+        )
+        "communication" -> mapOf(
+            "action" to null,
+            "target" to "Contact name or number; lookup=name",
+            "text" to "SMS only",
         )
         "alarm_control" -> mapOf(
             "action" to null,

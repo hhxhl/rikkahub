@@ -1,6 +1,20 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothManager
 import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import android.os.CancellationSignal
+import android.os.SystemClock
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
 import android.content.Intent
 import android.content.IntentFilter
 import android.app.NotificationManager
@@ -21,12 +35,12 @@ import kotlin.math.roundToInt
 
 /** Each device group exposes its full set of capabilities. */
 internal fun buildDeviceTool(context: Context, control: Boolean): Tool {
-    val kinds = if (control) listOf("volume", "brightness", "torch")
-        else listOf("battery", "audio", "wifi", "mobile")
+    val kinds = if (control) listOf("volume", "brightness", "torch", "ringer", "dnd")
+        else listOf("battery", "audio", "wifi", "mobile", "bluetooth", "location")
     return Tool(
         name = if (control) "device_control" else "device_info",
-        description = if (control) "Read or change volume/brightness; switch flashlight. For relative changes use delta, not percent."
-            else "Read device battery, audio outputs/ringer, Wi-Fi or mobile network information.",
+        description = if (control) "Read or change volume, brightness, ringer mode and Do Not Disturb; switch flashlight. Relative changes use delta instead of percent. On Android 15+, DND controls this app's rule only; other rules may remain active."
+            else "Read battery, audio outputs, Wi-Fi, mobile network, Bluetooth status or device location. Location requires permission; check age/source before describing it as current.",
         parameters = {
             InputSchema.Obj(properties = buildJsonObject {
                 put("kind", buildJsonObject {
@@ -50,7 +64,12 @@ internal fun buildDeviceTool(context: Context, control: Boolean): Tool {
                 })
                 if (control) put("on", buildJsonObject {
                     put("type", "boolean")
-                    put("description", "Required for torch")
+                    put("description", "Required for torch; optional for dnd (omit to query)")
+                })
+                if (control) put("mode", buildJsonObject {
+                    put("type", "string")
+                    put("enum", buildJsonArray { listOf("normal", "vibrate", "silent").forEach { add(it) } })
+                    put("description", "Ringer only; omit to query")
                 })
             }, required = listOf("kind"))
         },
@@ -66,8 +85,15 @@ internal fun buildDeviceTool(context: Context, control: Boolean): Tool {
                 require(percent == null || delta == null) { "Use percent or delta, not both" }
                 require((percent == null && delta == null) || kind == "volume" || kind == "brightness") { "percent/delta only apply to volume or brightness" }
                 require("stream" !in params || kind == "volume") { "stream only applies to volume" }
-                require("on" !in params || kind == "torch") { "on only applies to torch" }
-                buildJsonObject {
+                require("on" !in params || kind == "torch" || kind == "dnd") { "on only applies to torch or dnd" }
+                require("mode" !in params || kind == "ringer") { "mode only applies to ringer" }
+                val on = params["on"]?.jsonPrimitive?.booleanOrNull
+                require("on" !in params || on != null) { "on must be a boolean" }
+                val mode = params["mode"]?.jsonPrimitive?.contentOrNull
+                require("mode" !in params || mode in listOf("normal", "vibrate", "silent")) { "Invalid ringer mode" }
+                if (kind == "location") {
+                    deviceLocation(context)
+                } else buildJsonObject {
                     when (kind) {
                         "volume" -> {
                             val am = context.getSystemService(AudioManager::class.java)
@@ -105,11 +131,53 @@ internal fun buildDeviceTool(context: Context, control: Boolean): Tool {
                             put("automatic", Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS_MODE) == Settings.System.SCREEN_BRIGHTNESS_MODE_AUTOMATIC)
                         }
                         "torch" -> {
-                            val on = params["on"]?.jsonPrimitive?.booleanOrNull ?: error("on is required")
+                            checkNotNull(on) { "on is required" }
                             val cm = context.getSystemService(CameraManager::class.java)
                             val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } ?: error("No flashlight")
                             cm.setTorchMode(id, on)
                             put("on", on)
+                        }
+                        "ringer" -> {
+                            val am = context.getSystemService(AudioManager::class.java)
+                            if (mode != null) {
+                                val target = when (mode) {
+                                    "normal" -> AudioManager.RINGER_MODE_NORMAL
+                                    "vibrate" -> AudioManager.RINGER_MODE_VIBRATE
+                                    "silent" -> AudioManager.RINGER_MODE_SILENT
+                                    else -> error("Invalid ringer mode")
+                                }
+                                if (target == AudioManager.RINGER_MODE_SILENT || am.ringerMode == AudioManager.RINGER_MODE_SILENT) {
+                                    check(context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted) {
+                                        "Grant Do Not Disturb access in Android settings"
+                                    }
+                                }
+                                am.ringerMode = target
+                            }
+                            put("mode", ringerModeName(am.ringerMode))
+                        }
+                        "dnd" -> {
+                            val nm = context.getSystemService(NotificationManager::class.java)
+                            if (on != null) {
+                                check(nm.isNotificationPolicyAccessGranted) { "Grant Do Not Disturb access in Android settings" }
+                                nm.setInterruptionFilter(if (on) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL)
+                                put("status", "requested")
+                                put("scope", if (Build.VERSION.SDK_INT >= 35) "app_rule" else "global")
+                            }
+                            put("effective_filter", when (nm.currentInterruptionFilter) {
+                                NotificationManager.INTERRUPTION_FILTER_ALL -> "all"
+                                NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "priority"
+                                NotificationManager.INTERRUPTION_FILTER_ALARMS -> "alarms"
+                                NotificationManager.INTERRUPTION_FILTER_NONE -> "none"
+                                else -> "unknown"
+                            })
+                        }
+                        "bluetooth" -> {
+                            if (Build.VERSION.SDK_INT >= 31) {
+                                check(hasDevicePermission(context, Manifest.permission.BLUETOOTH_CONNECT)) { "Grant Nearby devices permission in assistant tool settings" }
+                            }
+                            val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+                            put("supported", adapter != null)
+                            if (adapter != null) put("enabled", adapter.isEnabled)
                         }
                         "battery" -> {
                             val i = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: error("Battery unavailable")
@@ -122,7 +190,7 @@ internal fun buildDeviceTool(context: Context, control: Boolean): Tool {
                         }
                         "audio" -> {
                             val am = context.getSystemService(AudioManager::class.java)
-                            put("ringer_mode", when (am.ringerMode) { AudioManager.RINGER_MODE_SILENT -> "silent"; AudioManager.RINGER_MODE_VIBRATE -> "vibrate"; else -> "normal" })
+                            put("ringer_mode", ringerModeName(am.ringerMode))
                             put("outputs", buildJsonArray {
                                 am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).forEach { d -> add(buildJsonObject { put("name", d.productName.toString()); put("type", d.type) }) }
                             })
@@ -145,6 +213,8 @@ internal fun buildDeviceTool(context: Context, control: Boolean): Tool {
                         }
                     }
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 buildJsonObject { put("error", e.message ?: e.javaClass.simpleName) }
             }
@@ -164,4 +234,53 @@ internal fun deviceLevel(current: Int, min: Int, max: Int, percent: Int?, delta:
         else -> current
     }
     return target.coerceIn(min, max)
+}
+
+internal fun hasDevicePermission(context: Context, permission: String): Boolean =
+    ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+private fun ringerModeName(mode: Int): String = when (mode) {
+    AudioManager.RINGER_MODE_SILENT -> "silent"
+    AudioManager.RINGER_MODE_VIBRATE -> "vibrate"
+    AudioManager.RINGER_MODE_NORMAL -> "normal"
+    else -> "unknown"
+}
+
+private fun locationAgeSeconds(location: Location): Long =
+    ((SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos) / 1_000_000_000L).coerceAtLeast(0)
+
+@SuppressLint("MissingPermission")
+private suspend fun deviceLocation(context: Context): JsonObject {
+    val fine = hasDevicePermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
+    check(fine || hasDevicePermission(context, Manifest.permission.ACCESS_COARSE_LOCATION)) {
+        "Grant location permission in assistant tool settings"
+    }
+    val manager = context.getSystemService(LocationManager::class.java)
+    val enabled = manager.getProviders(true)
+    val providers = listOf("fused", LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
+        .filter { it in enabled && (fine || it != LocationManager.GPS_PROVIDER) }
+    check(providers.isNotEmpty()) { "No enabled location provider" }
+    val cached = providers.mapNotNull { runCatching { manager.getLastKnownLocation(it) }.getOrNull() }
+        .minByOrNull(::locationAgeSeconds)
+    val fresh = if (cached != null && locationAgeSeconds(cached) <= 30) cached else
+        if (Build.VERSION.SDK_INT >= 30) {
+            withTimeoutOrNull(8_000L) {
+                suspendCancellableCoroutine<Location?> { continuation ->
+                    val signal = CancellationSignal()
+                    continuation.invokeOnCancellation { signal.cancel() }
+                    manager.getCurrentLocation(providers.first(), signal, ContextCompat.getMainExecutor(context)) { location ->
+                        if (continuation.isActive) continuation.resume(location)
+                    }
+                }
+            }
+        } else null
+    val location = fresh ?: cached ?: error("No location fix available")
+    return buildJsonObject {
+        put("latitude", location.latitude)
+        put("longitude", location.longitude)
+        if (location.hasAccuracy()) put("accuracy_m", location.accuracy)
+        put("age_seconds", locationAgeSeconds(location))
+        put("source", if (fresh != null && fresh !== cached) "current_request" else "cached")
+        put("permission", if (fine) "precise" else "approximate")
+    }
 }

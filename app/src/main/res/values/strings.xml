@@ -1976,12 +1976,23 @@
   <string name="chat_message_tool_task_complete">Complete task</string>
   <string name="chat_message_tool_task_reopen">Reopen task</string>
   <string name="device_info_group_title">Device information</string>
-  <string name="device_info_group_desc">Read battery, audio, Wi-Fi and mobile network information</string>
+  <string name="device_info_group_desc">Read battery, audio, Wi-Fi, mobile network, Bluetooth and location</string>
   <string name="device_control_group_title">Device control</string>
-  <string name="device_control_group_desc">Read or adjust volume and brightness; switch flashlight</string>
+  <string name="device_control_group_desc">Adjust volume, brightness, ringer, Do Not Disturb and flashlight</string>
   <string name="media_control_tool_title">Media control</string>
   <string name="media_control_tool_desc">Request playback, pause or track changes in external media apps</string>
   <string name="media_control_default_app">Default music app (name or package; optional)</string>
   <string name="alarm_control_tool_title">Alarm management</string>
   <string name="alarm_control_tool_desc">Set or dismiss alarms, snooze and start timers in the system clock app</string>
+  <string name="app_control_tool_title">App control</string>
+  <string name="app_control_tool_desc">Open apps, settings, maps/navigation and camera</string>
+  <string name="communication_tool_title">Communication</string>
+  <string name="communication_tool_desc">Find contacts, open dialer or draft SMS; you confirm calls and messages</string>
+  <string name="tool_contacts_permission">Allow contacts access</string>
+  <string name="tool_contacts_permission_desc">Look up the requested contact and number; tool results can be sent to the selected model</string>
+  <string name="tool_location_permission">Allow location access</string>
+  <string name="tool_location_permission_desc">Read device coordinates for location requests; tool results can be sent to the selected model</string>
+  <string name="tool_bluetooth_permission">Allow nearby devices access</string>
+  <string name="tool_bluetooth_permission_desc">Read Bluetooth status</string>
+  <string name="tool_dnd_permission">Allow Do Not Disturb access</string>
 </resources>

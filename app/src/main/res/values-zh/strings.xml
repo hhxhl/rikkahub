@@ -1978,12 +1978,23 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="chat_message_tool_task_complete">完成任务</string>
   <string name="chat_message_tool_task_reopen">重新打开任务</string>
   <string name="device_info_group_title">设备信息</string>
-  <string name="device_info_group_desc">查询电池、音频、Wi-Fi 和移动网络信息</string>
+  <string name="device_info_group_desc">查询电池、音频、Wi-Fi、移动网络、蓝牙和位置</string>
   <string name="device_control_group_title">设备控制</string>
-  <string name="device_control_group_desc">查询或调整音量、亮度，控制手电筒</string>
+  <string name="device_control_group_desc">调整音量、亮度、铃声、勿扰模式及手电筒</string>
   <string name="media_control_tool_title">媒体控制</string>
   <string name="media_control_tool_desc">调用其他音乐应用播放、暂停和切歌</string>
   <string name="media_control_default_app">默认音乐应用（名称或包名，可留空）</string>
   <string name="alarm_control_tool_title">闹钟管理</string>
   <string name="alarm_control_tool_desc">调用系统时钟设置、关闭闹钟、稍后提醒及倒计时</string>
+  <string name="app_control_tool_title">应用控制</string>
+  <string name="app_control_tool_desc">打开应用、系统设置、地图导航及相机</string>
+  <string name="communication_tool_title">通信管理</string>
+  <string name="communication_tool_desc">查询联系人、打开拨号或编辑短信，通话和发送由你确认</string>
+  <string name="tool_contacts_permission">授权联系人</string>
+  <string name="tool_contacts_permission_desc">按请求查询联系人及号码；工具结果可能发送给当前模型</string>
+  <string name="tool_location_permission">授权位置</string>
+  <string name="tool_location_permission_desc">按请求查询设备坐标；工具结果可能发送给当前模型</string>
+  <string name="tool_bluetooth_permission">授权附近设备</string>
+  <string name="tool_bluetooth_permission_desc">查询蓝牙状态</string>
+  <string name="tool_dnd_permission">授权勿扰模式</string>
 </resources>
