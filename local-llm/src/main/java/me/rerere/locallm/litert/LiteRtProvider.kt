@@ -221,6 +221,8 @@ class LiteRtProvider(
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): Flow<StreamChunk> = flow {
+        val requestStartedNs = System.nanoTime()
+        val requestId = java.util.UUID.randomUUID().toString()
         runtime.withGenerationReservation {
         val installed = prefs.installedModels(LocalRuntime.LiteRT)
         val modelPath = installed[params.model.modelId]
@@ -479,11 +481,12 @@ class LiteRtProvider(
         }
 
         // ---- Engine load with full per-model + per-call config ----
-        val requestId = java.util.UUID.randomUUID().toString()
         val nativeThinking = liteRtThinkingConfig(params.reasoningLevel)
         Log.i(TAG, "reasoning level=${params.reasoningLevel}, " +
             "thinking=${nativeThinking?.enableThinking ?: "model-default"}, " +
             "budget=${nativeThinking?.thinkingTokenBudget ?: "model-default"}")
+        val loadStartedNs = System.nanoTime()
+        Log.i(TAG, "perf: request=$requestId preparationMs=${(loadStartedNs - requestStartedNs) / 1_000_000L}")
         val outcome = try {
             runtime.ensureLoaded(
                 modelPath = modelPath,
@@ -524,6 +527,7 @@ class LiteRtProvider(
         } catch (t: Throwable) {
             throw translateSdkError(t, effectiveMaxNumTokens)
         }
+        Log.i(TAG, "perf: request=$requestId ensureLoadedMs=${(System.nanoTime() - loadStartedNs) / 1_000_000L}")
         var currentBitmaps: List<android.graphics.Bitmap> = emptyList()
         try {
         // Box-style: do not persist the resolved backend or an implicit fallback.
@@ -599,6 +603,7 @@ class LiteRtProvider(
 
         var toolCallCount = 0
         var contextTokenCount: Int? = null
+        var firstOutputReceived = false
         run {
             try {
                 runtime.streamTurns(
@@ -616,6 +621,10 @@ class LiteRtProvider(
                     preferContextCompression = params.preferContextCompression,
                     responseReservePercent = reservePercent,
                 ).collect { event ->
+                    if (!firstOutputReceived && (event is StreamEvent.ThinkingDelta || event is StreamEvent.Delta || event is StreamEvent.ToolCalls)) {
+                        firstOutputReceived = true
+                        Log.i(TAG, "perf: request=$requestId providerFirstOutputMs=${(System.nanoTime() - requestStartedNs) / 1_000_000L}")
+                    }
                     when (event) {
                         is StreamEvent.ThinkingDelta -> {
                             val id = activeReasoningId ?: "$streamId-thought-${reasoningSequence++}".also {
