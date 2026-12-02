@@ -61,13 +61,13 @@ internal fun localToolDescription(name: String, cloudDescription: String): Strin
     "device_info" ->
         "只读设备信息: 电池=battery, 音频=audio, Wi-Fi=wifi, 移动网络=mobile, 蓝牙=bluetooth, 位置=location(check age)."
     "device_control" ->
-        "控制手机: 手电筒=kind:torch,on:true/false; 音量=volume, 亮度=brightness, 静音/振动=ringer, 勿扰=dnd. Setting brightness disables auto. Android 15+ DND app rule only."
+        "开启/关闭手电筒(kind=torch,on=true/false); 调节音量=volume、亮度=brightness、静音/振动=ringer、勿扰=dnd. Setting brightness disables auto. Android 15+ DND app rule only."
     "media_control" ->
         "音乐播放=play, 暂停=pause, 下一首=next, 上一首=previous. Query/app only for play. Requests, not confirmed playback."
     "alarm_control" ->
         "闹钟/倒计时: set_alarm(time); dismiss_alarm(time OR label, or clock selects); snooze ringing alarm; set_timer(seconds). dismiss_timer: expired only; show_timers to cancel running timers. Report requests, not confirmed results."
     "app_control" ->
-        "打开应用(target=应用名/包名，如日历、相机、设置). 手电筒用device_control. 失败不重复调用."
+        "仅启动桌面应用(target=应用名/包名)。不控制设备硬件或系统功能开关。失败不重复调用。"
     "communication" ->
         "联系人=lookup, 电话=dial, 短信=sms. Open dialer/SMS draft; user calls/sends. Multiple matches: ask, never guess."
     else -> cloudDescription
