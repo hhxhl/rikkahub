@@ -3,6 +3,7 @@ package me.rerere.locallm.litert
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelType
 import com.google.ai.edge.litertlm.ModelInfo
 import java.io.File
 
@@ -84,6 +85,21 @@ object LiteRtModelMetadata {
     }
 
     fun modelForFile(file: File, modelId: String = file.name): Model {
+        val embedding = runCatching {
+            ModelInfo.from(file.absolutePath).use { info ->
+                if (info is ModelInfo.Embedding) {
+                    Model(
+                        modelId = modelId,
+                        displayName = LiteRtCatalog.displayNameFor(modelId),
+                        type = ModelType.EMBEDDING,
+                        outputModalities = emptyList(),
+                        contextLength = runCatching { info.maxContextTokens() }.getOrDefault(0)
+                            .takeIf { it > 0 } ?: 0,
+                    )
+                } else null
+            }
+        }.getOrNull()
+        if (embedding != null) return embedding
         val config = runtimeConfig(file, modelId)
         val modalities = if (config.supportsImage) listOf(Modality.TEXT, Modality.IMAGE) else listOf(Modality.TEXT)
         val abilities = buildList {

@@ -244,6 +244,9 @@ class LiteRtProvider(
         runtime.withGenerationReservation(prefixOnly) {
         if (prefixOnly && !isPrewarmCurrent()) return@withGenerationReservation
         val installed = prefs.installedModels(LocalRuntime.LiteRT)
+        require(params.model.type == me.rerere.ai.provider.ModelType.CHAT) {
+            "Only chat models can use the LiteRT generation engine"
+        }
         val modelPath = installed[params.model.modelId]
             ?: throw IllegalStateException("Model ${params.model.modelId} not installed")
 
