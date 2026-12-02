@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonElement
 import me.rerere.ai.provider.CustomBody
 import me.rerere.ai.agent.AgentHooks
 import me.rerere.ai.agent.AgentRequest
@@ -30,6 +31,7 @@ import me.rerere.ai.ui.remoteMcpApprovalRequest
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.tools.local.reuseAppLaunchResult
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
 import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
 import me.rerere.rikkahub.data.ai.transformers.InputMessageTransformer
@@ -206,6 +208,14 @@ class ChatRequestFactory(
                         .onGenerationFinish(outputTransformers, context, turn.model, turn.assistant, turn.settings)
                 }
 
+            override fun reuseSuccessfulToolResult(
+                tool: Tool,
+                args: JsonElement,
+                previous: List<UIMessagePart.Tool>,
+            ): List<UIMessagePart>? =
+                if (tool.name == "app_control") reuseAppLaunchResult(context, args, previous) else null
+
+            override fun repeatedToolSuccessMessage() = context.getString(R.string.chat_repeated_app_launch)
             override fun repeatedToolFailureMessage() = context.getString(R.string.chat_repeated_tool_failure)
 
             override suspend fun pendingParts() = takePendingParts()

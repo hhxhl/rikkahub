@@ -110,6 +110,51 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `opt in successful action reuse ends repeat only batch without executing again`() = runTest {
+        var executions = 0
+        val launch = tool("app_control") {
+            executions++
+            listOf(UIMessagePart.Text("""{"success":true,"status":"requested","package":"com.android.settings"}"""))
+        }
+        val reuseHooks = object : AgentHooks by hooks {
+            override fun reuseSuccessfulToolResult(
+                tool: Tool,
+                args: JsonElement,
+                previous: List<UIMessagePart.Tool>,
+            ): List<UIMessagePart>? =
+                if (tool.name == "app_control" && previous.any { it.toolName == tool.name && it.outputText().contains("requested") })
+                    listOf(UIMessagePart.Text("""{"success":true,"status":"requested","client_repeat_success":true}"""))
+                else null
+        }
+        provider.stream { toolCall("a", "app_control", """{"target":"设置"}"""); finish() }
+        provider.stream { toolCall("b", "app_control", """{"target":"com.android.settings"}"""); finish() }
+        val finished = runToEnd(request(tools = listOf(launch)), reuseHooks).finished()
+        assertEquals(1, executions)
+        assertEquals(2, provider.requests.size)
+        assertEquals(AgentFinishReason.Completed, finished.reason)
+        assertTrue(finished.message.tool("b").outputText().contains("client_repeat_success"))
+        assertTrue(finished.message.tool("b").isExecuted)
+    }
+
+    @Test
+    fun `success reuse sees prior same turn calls but not calls before a new user message`() = runTest {
+        var executions = 0
+        val launch = tool("app_control") { executions++; ok() }
+        val old = UIMessage(role = MessageRole.ASSISTANT, parts = listOf(
+            UIMessagePart.Tool("old", "app_control", "{}", listOf(UIMessagePart.Text("ok")))
+        ))
+        val reuseHooks = object : AgentHooks by hooks {
+            override fun reuseSuccessfulToolResult(tool: Tool, args: JsonElement, previous: List<UIMessagePart.Tool>): List<UIMessagePart>? =
+                previous.firstOrNull { it.toolName == tool.name }?.output
+        }
+        provider.stream { toolCall("new", "app_control"); finish() }
+        provider.stream { text("done"); finish() }
+        val finished = runToEnd(request(messages = listOf(UIMessage.user("first"), old, UIMessage.user("again")), tools = listOf(launch)), reuseHooks).finished()
+        assertEquals(1, executions)
+        assertEquals(AgentFinishReason.Completed, finished.reason)
+    }
+
+    @Test
     fun `a real new user turn may retry a previously failed call`() = runTest {
         var executions = 0
         val search = tool("search") { executions++; ok() }

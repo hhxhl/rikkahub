@@ -105,7 +105,7 @@ private val profiles = mapOf(
         ),
     ),
     "app_control" to CompactProfile(
-        "Launch a visible app. On failure use intended candidate or ask; never repeat failed target.",
+        "Launch a visible app. success=true means request complete: stop. On failure use intended candidate or ask; never repeat failed target.",
         mapOf("target" to "Copy app name verbatim (e.g. 日历); or known exact package. No translation/guess."),
     ),
     "communication" to CompactProfile(

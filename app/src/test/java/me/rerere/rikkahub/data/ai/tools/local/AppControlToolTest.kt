@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.ui.UIMessagePart
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -66,5 +69,21 @@ class AppControlToolTest {
         assertEquals(listOf(first.packageName, second.packageName), exactAppPackages("日历", apps))
         assertEquals(listOf(first.packageName), exactAppPackages("日历", listOf(first, alias)))
         assertEquals(emptyList<String>(), exactAppPackages("ws.xsoh.etar", listOf(first.copy(launchable = false))))
+    }
+    @Test
+    fun `reuse checks actual package and preserves success without a new request`() {
+        val original = UIMessagePart.Tool("old", "app_control", """{"target":"设置"}""", listOf(
+            UIMessagePart.Text("""{"success":true,"status":"requested","target":"设置","package":"com.android.settings"}""")
+        ))
+        val result = priorAppLaunchResult("com.android.settings", "com.android.settings", listOf(original))!!
+        val json = Json.parseToJsonElement((result.single() as UIMessagePart.Text).text).jsonObject
+        assertEquals("true", json["success"]!!.jsonPrimitive.content)
+        assertEquals("true", json["client_repeat_success"]!!.jsonPrimitive.content)
+        assertEquals("requested", json["status"]!!.jsonPrimitive.content)
+        assertEquals("com.android.settings", json["package"]!!.jsonPrimitive.content)
+        assertEquals(null, priorAppLaunchResult("日历", "ws.xsoh.etar", listOf(original)))
+        assertEquals(null, priorAppLaunchResult("设置", "com.android.settings", emptyList()))
+        val failed = original.copy(output = listOf(UIMessagePart.Text("""{"success":false,"error":"failed","status":"requested","package":"com.android.settings"}""")))
+        assertEquals(null, priorAppLaunchResult("设置", "com.android.settings", listOf(failed)))
     }
 }

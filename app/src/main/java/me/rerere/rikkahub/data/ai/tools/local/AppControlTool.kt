@@ -7,6 +7,8 @@ import kotlinx.serialization.json.*
 import me.rerere.ai.core.InputSchema
 import me.rerere.ai.core.Tool
 import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.ToolApprovalState
+import me.rerere.ai.ui.remoteMcpApprovalRequest
 
 internal fun parseAppLaunchTarget(args: JsonElement): String {
     val params = args as? JsonObject ?: error("Expected an object with target")
@@ -20,7 +22,7 @@ internal fun parseAppLaunchTarget(args: JsonElement): String {
 
 internal fun buildAppControlTool(context: Context): Tool = Tool(
     name = "app_control",
-    description = "Open a visible Launcher app. Copy the requested app name verbatim. Use a known exact package only; on failure choose the intended candidate or ask. Never repeat failed arguments.",
+    description = "Open a visible Launcher app. Copy the requested app name verbatim. Use a known exact package only; on failure choose the intended candidate or ask. Never repeat failed arguments. After success=true the launch request is complete; do not call again.",
     parameters = {
         InputSchema.Obj(properties = buildJsonObject {
             put("target", buildJsonObject {
@@ -38,6 +40,7 @@ internal fun buildAppControlTool(context: Context): Tool = Tool(
                 ?: error("App has no launch activity")
             context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             buildJsonObject {
+                put("success", true)
                 put("status", "requested")
                 put("target", target)
                 put("package", packageName)
@@ -50,6 +53,52 @@ internal fun buildAppControlTool(context: Context): Tool = Tool(
         listOf(UIMessagePart.Text(result.toString()))
     }
 )
+
+/**
+ * Only exact, currently launchable packages may reuse a prior successful request.
+ * Resolve first using the same rules as the actual launcher; do not guess from aliases.
+ */
+internal fun reuseAppLaunchResult(
+    context: Context,
+    args: JsonElement,
+    previous: List<UIMessagePart.Tool>,
+): List<UIMessagePart>? {
+    // Avoid a second package-manager lookup on the first app launch in a turn.
+    if (previous.none { it.toolName == "app_control" }) return null
+    val target = runCatching { parseAppLaunchTarget(args) }.getOrNull() ?: return null
+    val packageName = runCatching { resolveLaunchableApp(context, target) }.getOrNull() ?: return null
+    if (packageName in PHONE_USE_BLOCKED_APPS) return null
+    return priorAppLaunchResult(target, packageName, previous)
+}
+
+/** Pure lookup for tests. Reused results never count as a fresh Android launch. */
+internal fun priorAppLaunchResult(
+    target: String,
+    packageName: String,
+    previous: List<UIMessagePart.Tool>,
+): List<UIMessagePart>? {
+    val alreadyRequested = previous.any { call ->
+        if (call.toolName != "app_control" || call.remoteMcpApprovalRequest != null ||
+            (call.approvalState != ToolApprovalState.Auto && call.approvalState != ToolApprovalState.Approved)
+        ) return@any false
+        val text = (call.output.singleOrNull() as? UIMessagePart.Text)?.text ?: return@any false
+        val result = runCatching { Json.parseToJsonElement(text) as? JsonObject }.getOrNull()
+            ?: return@any false
+        // Also recognize the original pre-upgrade successful request format.
+        "error" !in result &&
+            result["status"] == JsonPrimitive("requested") &&
+            (result["success"] == null || result["success"] == JsonPrimitive(true)) &&
+            result["package"] == JsonPrimitive(packageName)
+    }
+    if (!alreadyRequested) return null
+    return listOf(UIMessagePart.Text(buildJsonObject {
+        put("success", true)
+        put("status", "requested")
+        put("target", target)
+        put("package", packageName)
+        put("client_repeat_success", true)
+    }.toString()))
+}
 
 private class AppLookupFailure(val result: JsonObject) : IllegalArgumentException()
 

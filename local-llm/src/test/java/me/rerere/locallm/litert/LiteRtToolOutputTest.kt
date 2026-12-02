@@ -148,4 +148,13 @@ class LiteRtToolOutputTest {
         assertEquals("ws.xsoh.etar", out["package"]!!.jsonPrimitive.content)
         assertTrue(runCatching { compactLocalToolOutput("app_control", raw, 32) }.exceptionOrNull() is LocalContextBudgetException)
     }
+    @Test
+    fun `compacted repeated app launch preserves completion marker`() {
+        val raw = """{"success":true,"status":"requested","target":"设置","package":"com.android.settings","client_repeat_success":true,"extra":"${"x".repeat(500)}"}"""
+        val compact = compactLocalToolOutput("app_control", raw, 180)
+        val result = Json.parseToJsonElement(compact).jsonObject
+        assertEquals("true", result["success"]!!.jsonPrimitive.content)
+        assertEquals("true", result["client_repeat_success"]!!.jsonPrimitive.content)
+        assertEquals("com.android.settings", result["package"]!!.jsonPrimitive.content)
+    }
 }

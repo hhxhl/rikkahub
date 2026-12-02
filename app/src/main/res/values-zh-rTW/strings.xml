@@ -1980,4 +1980,5 @@
   <string name="tool_bluetooth_permission">授權附近裝置</string>
   <string name="tool_bluetooth_permission_desc">查詢藍牙狀態</string>
   <string name="tool_dnd_permission">授權勿擾模式</string>
+  <string name="chat_repeated_app_launch">應用程式啟動請求已提交，已停止重複啟動。</string>
 </resources>

@@ -38,6 +38,8 @@ internal class AgentLoop(
     // 本轮的助手消息；新的一轮在第一次请求模型时才创建
     private var message: UIMessage?
     private val failureGuard = FailedToolCallGuard()
+    private val completedCalls = mutableListOf<UIMessagePart.Tool>()
+    private enum class BatchResult { Continue, RepeatedFailure, RepeatedSuccess }
 
     init {
         val last = request.messages.lastOrNull()
@@ -51,7 +53,10 @@ internal class AgentLoop(
         // Reconstruct this real user turn only, including saved steps before a compression checkpoint.
         val lastUser = request.messages.indexOfLast { it.role == MessageRole.USER && !it.isContextCheckpoint && !it.isSynthetic }
         request.messages.drop(lastUser + 1).filter { it.role == MessageRole.ASSISTANT }
-            .flatMap { it.getTools() }.filter { it.isExecuted }.forEach { failureGuard.record(it, it.output) }
+            .flatMap { it.getTools() }.filter { it.isExecuted }.forEach {
+                completedCalls += it
+                failureGuard.record(it, it.output)
+            }
     }
 
     suspend fun run() {
@@ -62,10 +67,18 @@ internal class AgentLoop(
             if (current != null && current.getTools().any { !it.isExecuted }) {
                 val pending = requestApprovals(current)
                 if (pending.isNotEmpty()) return finish(AgentFinishReason.AwaitingApproval(pending))
-                if (executeTools()) {
-                    val final = checkNotNull(message)
-                    update(final.copy(parts = final.parts + UIMessagePart.Text(hooks.repeatedToolFailureMessage()), finishedAt = now()))
-                    return finish(AgentFinishReason.RepeatedToolFailure)
+                when (executeTools()) {
+                    BatchResult.RepeatedFailure -> {
+                        val final = checkNotNull(message)
+                        update(final.copy(parts = final.parts + UIMessagePart.Text(hooks.repeatedToolFailureMessage()), finishedAt = now()))
+                        return finish(AgentFinishReason.RepeatedToolFailure)
+                    }
+                    BatchResult.RepeatedSuccess -> {
+                        val final = checkNotNull(message)
+                        update(final.copy(parts = final.parts + UIMessagePart.Text(hooks.repeatedToolSuccessMessage()), finishedAt = now()))
+                        return finish(AgentFinishReason.Completed)
+                    }
+                    BatchResult.Continue -> Unit
                 }
                 toolsExecuted = true
             } else if (current != null && steps > 0) {
@@ -195,24 +208,42 @@ internal class AgentLoop(
     }
 
     // 按调用顺序逐个执行，每执行完一个就更新一次，中途取消时已经执行的结果不会丢
-    private suspend fun executeTools(): Boolean {
+    private suspend fun executeTools(): BatchResult {
         val tools = checkNotNull(message).getTools().filter { !it.isExecuted }
         var allBlocked = tools.isNotEmpty()
+        var allReused = tools.isNotEmpty()
         for (tool in tools) {
             val blocked = failureGuard.blockedOutput(tool)
             if (blocked == null) allBlocked = false
-            // Only real tool execution is timed. A blocked retry still receives a result.
-            val runs = blocked == null && tool.remoteMcpApprovalRequest == null &&
+            val reused = if (blocked == null) reuseSuccessfulResult(tool) else null
+            if (reused == null) allReused = false
+            // Only real tool execution is timed. Reused/blocked calls still receive results.
+            val runs = blocked == null && reused == null && tool.remoteMcpApprovalRequest == null &&
                 (tool.approvalState == ToolApprovalState.Auto || tool.approvalState == ToolApprovalState.Approved)
             if (runs) updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
-            val output = blocked ?: execute(tool)
+            val output = blocked ?: reused ?: execute(tool)
             failureGuard.record(tool, output)
+            completedCalls += tool.copy(output = output)
             updateTool(tool.toolCallId) {
                 it.copy(output = output, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
             }
         }
-        // Finish the batch first. Never discard a distinct call or suppress its result.
-        return allBlocked && failureGuard.shouldStop
+        // Finish every distinct call in the batch before stopping. No global success
+        // deduplication for other tools (repeated reads can be legitimate).
+        return when {
+            allReused -> BatchResult.RepeatedSuccess
+            allBlocked && failureGuard.shouldStop -> BatchResult.RepeatedFailure
+            else -> BatchResult.Continue
+        }
+    }
+
+    private fun reuseSuccessfulResult(tool: UIMessagePart.Tool): List<UIMessagePart>? {
+        if (tool.remoteMcpApprovalRequest != null ||
+            (tool.approvalState != ToolApprovalState.Auto && tool.approvalState != ToolApprovalState.Approved)
+        ) return null
+        val definition = findTool(tool.toolName) ?: return null
+        val args = runCatching { json.parseToJsonElement(tool.input.ifBlank { "{}" }) }.getOrNull() ?: return null
+        return hooks.reuseSuccessfulToolResult(definition, args, completedCalls).takeUnless { it.isNullOrEmpty() }
     }
 
     private suspend fun updateTool(toolCallId: String, transform: (UIMessagePart.Tool) -> UIMessagePart.Tool) {

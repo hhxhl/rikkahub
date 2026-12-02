@@ -2,6 +2,7 @@ package me.rerere.ai.agent
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.serialization.json.JsonElement
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Provider
 import me.rerere.ai.provider.ProviderSetting
@@ -65,6 +66,21 @@ interface AgentHooks {
      * 这时 [message] 上的工具调用都已经有结果，调用方可以在这里改写历史（比如压缩上下文）再开始下一次运行。
      */
     suspend fun shouldPause(message: UIMessage): Boolean = false
+
+    /**
+     * Opt-in reuse of an already completed side effect in this real user turn.
+     * Called only for an existing local tool after approval. Returning null keeps
+     * the normal executor. Implementations must verify the prior result and target.
+     */
+    fun reuseSuccessfulToolResult(
+        tool: Tool,
+        args: JsonElement,
+        previous: List<UIMessagePart.Tool>,
+    ): List<UIMessagePart>? = null
+
+    /** Client-authored completion when an entire batch only repeats completed operations. */
+    fun repeatedToolSuccessMessage(): String =
+        "The requested operation was already submitted. Repeated execution stopped."
 
     /** Client-authored message when identical failed tool calls keep recurring. */
     fun repeatedToolFailureMessage(): String =

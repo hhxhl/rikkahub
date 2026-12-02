@@ -1995,5 +1995,6 @@
   <string name="tool_bluetooth_permission">Allow nearby devices access</string>
   <string name="tool_bluetooth_permission_desc">Read Bluetooth status</string>
   <string name="tool_dnd_permission">Allow Do Not Disturb access</string>
+  <string name="chat_repeated_app_launch">App launch request already submitted. Repeated launch stopped.</string>
   <string name="chat_repeated_tool_failure">Stopped repeated failed tool calls. Please check the arguments or provide more information.</string>
 </resources>

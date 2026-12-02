@@ -77,7 +77,7 @@ internal fun compactLocalToolOutput(toolName: String, rawOutput: String, maxByte
 private fun compactAppControlOutput(root: JsonObject, maxBytes: Int): String {
     val candidates = root["candidates"] as? JsonArray
     val core = root.filterKeys {
-        isEssentialResultField(it) || it in setOf("target", "package", "client_repeat_blocked")
+        isEssentialResultField(it) || it in setOf("target", "package", "client_repeat_blocked", "client_repeat_success")
     }
     val hasError = "error" in root
     val blocked = root["client_repeat_blocked"] == JsonPrimitive(true)
