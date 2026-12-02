@@ -242,6 +242,78 @@ class LiteRtToolDeclarationTest {
     }
 
     @Test
+    fun `device and clock declarations preserve schema and online descriptions`() {
+        val cases = listOf(
+            Triple("device_info", "kind", """{"kind":{"type":"string","enum":["battery","audio","wifi","mobile"]}}"""),
+            Triple("device_control", "kind", """{"kind":{"type":"string","enum":["volume","brightness","torch"]},"percent":{"type":"integer","description":"Absolute 0-100; omit percent and delta to query"},"delta":{"type":"integer","description":"Relative percentage points, -100 to 100"},"stream":{"type":"string","enum":["media","ring","notification","alarm","voice_call","system"],"description":"Default media; volume only"},"on":{"type":"boolean","description":"Required for torch"}}"""),
+            Triple("media_control", "action", """{"action":{"type":"string","enum":["play","pause","next","previous"]},"query":{"type":"string","description":"Song/artist; play only"},"app":{"type":"string","description":"App label or package; play only; defaults to configured app"}}"""),
+            Triple("alarm_control", "action", """{"action":{"type":"string","enum":["set_alarm","dismiss_alarm","snooze_alarm","show_alarms","set_timer","dismiss_timer","show_timers"]},"time":{"type":"string","description":"HH:mm local 24-hour; set/dismiss alarm"},"date":{"type":"string","description":"YYYY-MM-DD for explicit one-time alarm date (today/tomorrow); must be next occurrence"},"days":{"type":"array","items":{"type":"integer","minimum":1,"maximum":7},"description":"Repeat weekdays: 1 Mon to 7 Sun; set_alarm only"},"label":{"type":"string","description":"Set alarm/timer label or dismiss alarm by label"},"seconds":{"type":"integer","description":"Timer length 1-86400"},"minutes":{"type":"integer","description":"Snooze duration; optional"}}"""),
+        )
+        for ((name, required, raw) in cases) {
+            val properties = JsonObject(Json.parseToJsonElement(raw).jsonObject + (
+                "future" to buildJsonObject {
+                    put("type", "string")
+                    put("description", "Keep unknown field")
+                }
+            ))
+            val original = properties.toString()
+            val schema = InputSchema.Obj(properties, listOf(required))
+            val t = tool(name, "Full online description for $name", schema)
+            val declaration = describe(t)
+            val params = declaration["parameters"]!!.jsonObject
+            val compact = params["properties"]!!.jsonObject
+            assertEquals(properties.keys, compact.keys)
+            for ((key, value) in properties) {
+                assertEquals(
+                    value.jsonObject.filterKeys { it != "description" },
+                    compact[key]!!.jsonObject.filterKeys { it != "description" },
+                )
+            }
+            assertEquals(properties["future"], compact["future"])
+            assertEquals(listOf(required), params["required"]!!.jsonArray.map { it.jsonPrimitive.content })
+            assertEquals(original, schema.properties.toString())
+            assertEquals("Full online description for $name", t.description)
+            assertFalse(declaration["description"]!!.jsonPrimitive.content.startsWith("Full online"))
+        }
+    }
+
+    @Test
+    fun `device and alarm compaction retains conditional argument semantics`() {
+        fun compact(name: String, vararg fields: String): JsonObject =
+            localToolProperties(name, buildJsonObject {
+                for (field in fields) put(field, buildJsonObject {
+                    put("type", "string")
+                    put("description", "Full online parameter description")
+                })
+            })
+        fun hint(properties: JsonObject, name: String): String =
+            properties[name]!!.jsonObject["description"]!!.jsonPrimitive.content
+
+        val device = compact("device_control", "percent", "delta", "stream", "on")
+        assertTrue(hint(device, "percent").contains("omit both"))
+        assertTrue(hint(device, "delta").contains("no percent"))
+        assertTrue(hint(device, "stream").contains("default media"))
+        assertTrue(hint(device, "on").contains("torch"))
+        assertTrue(localToolDescription("device_control", "").contains("disables auto"))
+
+        val media = compact("media_control", "query", "app")
+        assertTrue(hint(media, "query").contains("play only"))
+        assertTrue(hint(media, "app").contains("default configured app"))
+        assertTrue(localToolDescription("media_control", "").contains("not confirmed playback"))
+
+        val alarm = compact("alarm_control", "time", "date", "days", "label", "seconds", "minutes")
+        assertTrue(hint(alarm, "date").contains("next occurrence only"))
+        assertTrue(hint(alarm, "date").contains("no days"))
+        assertTrue(hint(alarm, "days").contains("1 Mon..7 Sun"))
+        assertTrue(hint(alarm, "seconds").contains("1..86400"))
+        assertTrue(hint(alarm, "minutes").contains("1..1440"))
+        val alarmDescription = localToolDescription("alarm_control", "")
+        assertTrue(alarmDescription.contains("time OR label"))
+        assertTrue(alarmDescription.contains("expired only"))
+        assertTrue(alarmDescription.contains("not confirmed results"))
+    }
+
+    @Test
     fun `unknown tools and future parameters retain original descriptions`() {
         val properties = buildJsonObject {
             put("future_field", buildJsonObject {

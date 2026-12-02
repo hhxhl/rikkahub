@@ -58,6 +58,14 @@ internal fun localToolDescription(name: String, cloudDescription: String): Strin
         "Events: create(title,start); list calendars; query(begin/end/range); update/delete(event_id). ISO-8601. Omit calendar_id for default. Write OK only on success=true."
     "task" ->
         "Tasks: create(title); list lists; query; update/delete/complete/reopen(task_id). ISO-8601. Omit list_id for default. Write OK only on success=true."
+    "device_info" ->
+        "Read battery, audio outputs/ringer, Wi-Fi, mobile network."
+    "device_control" ->
+        "Volume/brightness: query or set; setting brightness disables auto. Torch: on/off."
+    "media_control" ->
+        "Play/pause/next/previous external media. Query/app only for play. Requests, not confirmed playback."
+    "alarm_control" ->
+        "System clock: set_alarm(time); dismiss_alarm(time OR label, or clock selects); snooze ringing alarm; set_timer(seconds). dismiss_timer: expired only; show_timers to cancel running timers. Report requests, not confirmed results."
     else -> cloudDescription
 }
 
@@ -85,6 +93,28 @@ internal fun localToolProperties(name: String, properties: JsonObject): JsonObje
             "questions[].selection_type" to "text(default), single or multi; custom text allowed",
         )
         "chart_display" -> chartParameterHints
+        "device_info" -> mapOf("kind" to null)
+        "device_control" -> mapOf(
+            "kind" to null,
+            "percent" to "Absolute 0-100; omit both to query",
+            "delta" to "Relative -100..100 points; no percent",
+            "stream" to "Volume only; default media",
+            "on" to "Required for torch",
+        )
+        "media_control" -> mapOf(
+            "action" to null,
+            "query" to "Song/artist; play only",
+            "app" to "App label/package; play only; default configured app",
+        )
+        "alarm_control" -> mapOf(
+            "action" to null,
+            "time" to "Local HH:mm; set/dismiss alarm",
+            "date" to "YYYY-MM-DD; next occurrence only; set_alarm, no days",
+            "days" to "Repeat: 1 Mon..7 Sun; set_alarm only",
+            "label" to "Set alarm/timer or dismiss alarm by label",
+            "seconds" to "set_timer; 1..86400",
+            "minutes" to "snooze_alarm; optional 1..1440",
+        )
         else -> null
     }
     if (nestedHints != null) return compactNestedProperties(properties, "", nestedHints)
