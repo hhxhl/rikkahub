@@ -479,6 +479,16 @@ class LiteRtRuntime(
 
     /** Reserve the full provider request, including the Engine-to-stream handoff. */
     suspend fun <T> withGenerationReservation(block: suspend () -> T): T = generationMutex.withLock { block() }
+
+    /** Speculative prefix work must not queue behind a real inference request. */
+    suspend fun withGenerationReservation(prefixOnly: Boolean, block: suspend () -> Unit) {
+        if (!prefixOnly) {
+            withGenerationReservation(block)
+            return
+        }
+        if (!generationMutex.tryLock()) return
+        try { block() } finally { generationMutex.unlock() }
+    }
     @Volatile private var loaded: LoadedModel? = null
 
     /** A native task whose cancellation was not acknowledged. Never reuse or close
@@ -646,6 +656,8 @@ class LiteRtRuntime(
         /** True only for a newly created Conversation that has never received tokens.
          *  An error/cancel makes this false even if [processed] is empty. */
         var pristineConversation: Boolean = true,
+        /** A real native prefill of just the system instruction and tools, before any user input. */
+        var prefixPrewarmed: Boolean = false,
         /** Prefix already installed in a pristine Conversation via initialMessages. */
         var initialHistorySignatures: List<String> = emptyList(),
         /** Non-null only after the SDK surfaced tool calls and the host has yet to return results. */
@@ -854,8 +866,23 @@ class LiteRtRuntime(
         prepareColdHistory: (() -> List<Turn>)? = null,
         preferContextCompression: Boolean = false,
         responseReservePercent: Int = 25,
+        prefixOnly: Boolean = false,
     ): LoadOutcome = mutex.withLock {
         requireSafeEngineLocked()
+        if (prefixOnly) {
+            require(initialTurnHistory.isEmpty() && prepareColdHistory == null)
+            // Never evict a resident conversation just to speculate about a new prompt.
+            loaded?.let { current ->
+                android.util.Log.i("LiteRtRuntime", "perf: prefixPrewarm=skipped reason=resident-conversation")
+                return@withLock LoadOutcome(
+                    accelerator = current.engineKey.accelerator,
+                    visionEnabled = current.engineKey.supportImage,
+                    visionFellBackToTextOnly = false,
+                    fileSupportsSpeculativeDecoding = current.fileSupportsSpeculativeDecoding,
+                    speculativeDecodingEngaged = current.speculativeDecodingEngaged,
+                )
+            }
+        }
         require(preferredAccel in setOf("CPU", "GPU", "NPU")) {
             "Unsupported LiteRT backend: $preferredAccel"
         }
@@ -977,6 +1004,7 @@ class LiteRtRuntime(
             current.pendingToolBatch = null
             current.completedToolTurn = null
             current.pristineConversation = true
+            current.prefixPrewarmed = false
             current.pendingStreamOwner = requestId
             android.util.Log.i("LiteRtRuntime", "perf: request=$requestId engine=resident conversation=recreated")
             return@withLock LoadOutcome(
@@ -989,8 +1017,7 @@ class LiteRtRuntime(
         }
 
         // Reuse an Engine initialized while the user was opening/selecting this model.
-        // The request's actual tools, system instruction and sampling config are known
-        // only now, so create the Conversation here, never during preload.
+        // Prefix prewarm also enters here using the exact provider-built config.
         preloaded?.let { staged ->
             if (staged.engineKey == desiredEngineKey) {
                 preloaded = null
@@ -1000,6 +1027,7 @@ class LiteRtRuntime(
                         acceleratorToBackend(staged.engineKey.accelerator),
                         desiredConversationSpec,
                         initialMessages = nativeInitialMessages,
+                        prefixOnly = prefixOnly,
                     )
                     loaded = LoadedModel(
                         engineKey = staged.engineKey,
@@ -1011,6 +1039,7 @@ class LiteRtRuntime(
                         speculativeDecodingEngaged = staged.speculativeDecodingEngaged,
                         backendNote = staged.backendNote,
                         initialHistorySignatures = nativeInitialSignatures,
+                        prefixPrewarmed = prefixOnly,
                         pendingStreamOwner = requestId,
                     )
                     publishBackendStatus()
@@ -1027,6 +1056,7 @@ class LiteRtRuntime(
                 } catch (t: Throwable) {
                     try { staged.engine.close() } catch (_: Throwable) {}
                     publishBackendStatus()
+                    if (prefixOnly) throw t // best-effort prewarm; real requests keep the ordinary path
                     android.util.Log.w("LiteRtRuntime", "preloaded Conversation failed; retrying the same backend", t)
                 }
             } else {
@@ -1048,6 +1078,7 @@ class LiteRtRuntime(
         val loadResult = try {
             tryLoadWithBackend(
                 desiredEngineKey, accel, desiredConversationSpec, nativeInitialMessages,
+                prefixOnly = prefixOnly,
             )
         } catch (t: Throwable) {
             throw classifyEngineError(modelPath, t)
@@ -1066,6 +1097,7 @@ class LiteRtRuntime(
             speculativeDecodingEngaged = effectiveSpeculativeDecoding,
             backendNote = null,
             initialHistorySignatures = nativeInitialSignatures,
+            prefixPrewarmed = prefixOnly,
             pendingStreamOwner = requestId,
         )
         publishBackendStatus()
@@ -1125,6 +1157,7 @@ class LiteRtRuntime(
         accel: String,
         conversationSpec: ConversationSpec,
         initialMessages: List<Message> = emptyList(),
+        prefixOnly: Boolean = false,
     ): LoadResult {
         val engine = createEngineWithBackend(engineKey, accel)
         val conv = try {
@@ -1133,6 +1166,7 @@ class LiteRtRuntime(
                 backend = acceleratorToBackend(accel),
                 spec = conversationSpec,
                 initialMessages = initialMessages,
+                prefixOnly = prefixOnly,
             )
         } catch (t: Throwable) {
             try { engine.close() } catch (_: Throwable) {}
@@ -1222,6 +1256,7 @@ class LiteRtRuntime(
         backend: Backend,
         spec: ConversationSpec,
         initialMessages: List<Message> = emptyList(),
+        prefixOnly: Boolean = false,
     ): Conversation {
         ExperimentalFlags.enableConversationConstrainedDecoding = spec.constrainedDecoding
         return try {
@@ -1247,8 +1282,20 @@ class LiteRtRuntime(
                     // wall-clock budget. [LiteRtProvider] republishes the calls as ordinary
                     // tool parts so the normal execution path applies.
                     automaticToolCalling = false,
+                    prefillPrefaceOnInit = prefixOnly,
                 )
             )
+            if (prefixOnly) {
+                // RunPrefill is synchronous in LiteRT-LM 0.20.0; verify that it really filled KV.
+                try {
+                    val occupied = conversation.getTokenCount()
+                    check(occupied > 0) { "LiteRT preface did not populate KV cache" }
+                    android.util.Log.i("LiteRtRuntime", "perf: prefixPrewarm=ready kvTokens=$occupied")
+                } catch (t: Throwable) {
+                    try { conversation.close() } catch (_: Throwable) {}
+                    throw t
+                }
+            }
             android.util.Log.i(
                 "LiteRtRuntime",
                 "perf: conversationInitMs=${(System.nanoTime() - startedNs) / 1_000_000L} " +
@@ -1281,6 +1328,7 @@ class LiteRtRuntime(
             throw t
         }
         instance.pristineConversation = true
+        instance.prefixPrewarmed = false
         instance.pendingToolBatch = null
         instance.completedToolTurn = null
         instance.initialHistorySignatures = emptyList() // overwritten by streamTurns for native cold
@@ -1446,6 +1494,9 @@ class LiteRtRuntime(
                             "streamTurns: Cold recreated; nativeHistory=${nativeHistory?.size ?: -1}",
                         )
                     } else {
+                        if (instance.prefixPrewarmed) {
+                            android.util.Log.i("LiteRtRuntime", "perf: prefixPrewarm=hit request=$requestId")
+                        }
                         android.util.Log.d("LiteRtRuntime", "streamTurns: Cold pristine Conversation with matching prefix")
                     }
                     instance.processed.clear()
@@ -1512,12 +1563,15 @@ class LiteRtRuntime(
             // From this point onward native state may have changed, even if a send
             // throws or the user cancels before the first token arrives.
             instance.pristineConversation = false
+            val usedPrewarmedPrefix = instance.prefixPrewarmed
+            instance.prefixPrewarmed = false
             val sendStartedNs = System.nanoTime()
             val firstOutputLogged = java.util.concurrent.atomic.AtomicBoolean(false)
             val firstTextLogged = java.util.concurrent.atomic.AtomicBoolean(false)
             val perfMode = when {
                 nativeToolResults != null -> "tool-warm"
                 plan is TurnPlan.Warm -> "warm"
+                usedPrewarmedPrefix -> "prefix-prewarmed"
                 else -> "cold"
             }
             fun logFirstOutput(kind: String) {

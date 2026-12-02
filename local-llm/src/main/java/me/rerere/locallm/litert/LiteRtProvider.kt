@@ -220,10 +220,26 @@ class LiteRtProvider(
         providerSetting: ProviderSetting.LiteRtLocal,
         messages: List<UIMessage>,
         params: TextGenerationParams,
+    ): Flow<StreamChunk> = streamTextInternal(providerSetting, messages, params, prefixOnly = false)
+
+    /** Best-effort native prefill using the exact same system/tool budget as a real request. */
+    suspend fun prewarmPrefix(
+        providerSetting: ProviderSetting.LiteRtLocal,
+        messages: List<UIMessage>,
+        params: TextGenerationParams,
+    ) {
+        streamTextInternal(providerSetting, messages.filter { it.role == MessageRole.SYSTEM }, params, prefixOnly = true).collect { }
+    }
+
+    private fun streamTextInternal(
+        providerSetting: ProviderSetting.LiteRtLocal,
+        messages: List<UIMessage>,
+        params: TextGenerationParams,
+        prefixOnly: Boolean,
     ): Flow<StreamChunk> = flow {
         val requestStartedNs = System.nanoTime()
         val requestId = java.util.UUID.randomUUID().toString()
-        runtime.withGenerationReservation {
+        runtime.withGenerationReservation(prefixOnly) {
         val installed = prefs.installedModels(LocalRuntime.LiteRT)
         val modelPath = installed[params.model.modelId]
             ?: throw IllegalStateException("Model ${params.model.modelId} not installed")
@@ -472,6 +488,9 @@ class LiteRtProvider(
         // Match Box: use the model's explicit vision configuration. A failed init is
         // reported instead of silently changing the model's capabilities.
         val effectiveSupportImage = config.supportsImage && config.visionAccelerator != null
+        // First version: text-only, nonempty preface. No fake input or generation.
+        if (prefixOnly && (effectiveSupportImage || config.supportsAudio ||
+                    (combinedSystem.isBlank() && nativeTools.isEmpty()))) return@withGenerationReservation
         val latestUser = trimmed.lastOrNull()?.takeIf { it.role == MessageRole.USER }
         require(effectiveSupportImage || latestUser?.parts?.none { it is UIMessagePart.Image } != false) {
             "The selected local model does not support image input"
@@ -518,11 +537,13 @@ class LiteRtProvider(
                 temperature = params.temperature?.toDouble() ?: config.temperature,
                 initialTurnHistory = turns,
                 warmToolResults = toolResults,
-                prepareColdHistory = ::prepareColdHistory,
+                prepareColdHistory = if (prefixOnly) null else ::prepareColdHistory,
                 preferContextCompression = params.preferContextCompression,
                 responseReservePercent = reservePercent,
+                prefixOnly = prefixOnly,
             )
         } catch (corrupt: LiteRtModelCorruptException) {
+            if (prefixOnly) throw corrupt
             handleCorruptModel(corrupt)
         } catch (t: Throwable) {
             throw translateSdkError(t, effectiveMaxNumTokens)
@@ -530,6 +551,7 @@ class LiteRtProvider(
         Log.i(TAG, "perf: request=$requestId ensureLoadedMs=${(System.nanoTime() - loadStartedNs) / 1_000_000L}")
         var currentBitmaps: List<android.graphics.Bitmap> = emptyList()
         try {
+        if (prefixOnly) return@withGenerationReservation
         // Box-style: do not persist the resolved backend or an implicit fallback.
         // The user's per-model backend preference is the only source of truth.
 

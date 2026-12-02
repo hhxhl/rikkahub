@@ -108,6 +108,8 @@ class ChatVM(
         context.writeStringPreference("lastConversationId", _conversationId.toString())
     }
 
+    fun prewarmLocalPrefix() = chatService.prewarmLocalPrefix(_conversationId)
+
     override fun onCleared() {
         voiceSession.stop()
         super.onCleared()

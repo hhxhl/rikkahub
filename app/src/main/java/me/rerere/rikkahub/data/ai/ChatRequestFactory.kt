@@ -143,6 +143,17 @@ class ChatRequestFactory(
         )
     }
 
+    /** Reuse the real request builder; a fresh user message can still change the prefix. */
+    suspend fun prewarmLocalPrefix(settings: Settings, conversation: Conversation) {
+        if (conversation.currentMessages.isNotEmpty()) return
+        val model = settings.getChatModelOf(conversation) ?: return
+        val provider = model.findProvider(settings.providers) as? ProviderSetting.LiteRtLocal ?: return
+        val turn = createContext(settings, conversation)
+        val step = buildStep(turn, emptyList())
+        val local = providerManager.getProvider("local_litert") as LiteRtProvider
+        local.prewarmPrefix(provider, step.messages, step.params)
+    }
+
     /**
      * 本轮交给 runAgent 的请求和钩子。[messages] 的最后一条是助手消息时从它继续，否则新建一条助手消息。
      * [processingStatus] 用来显示 OCR 这类输入转换的进度；[takePendingParts] 取出要在请求模型前写进助手消息的通知。

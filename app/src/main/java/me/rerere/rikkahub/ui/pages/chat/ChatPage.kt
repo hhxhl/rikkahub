@@ -178,7 +178,7 @@ fun ChatPage(
 
     val startVoiceMode = rememberVoiceModeStarter(vm, setting)
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    // Only the selected local model is preloaded. No conversation or KV cache is created.
+    // The selected local model is preloaded; a new empty chat can also prefill its stable preface.
     // The preloader owns its background scope so recomposition/navigation cannot cancel a
     // native Engine.initialize() halfway through; Provider.streamText remains the fallback.
     val selectedLocalModelId = currentChatModel?.takeIf {
@@ -190,6 +190,7 @@ fun ChatPage(
         // while this page is resumed should update the preloader's selection.
         if (!setting.init && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) {
             liteRtPreloader.onModelSelected(selectedLocalModelId)
+            if (selectedLocalModelId != null) vm.prewarmLocalPrefix()
         }
     }
     LaunchedEffect(assistantVoiceRequested, setting.init, currentChatModel, lifecycleState) {

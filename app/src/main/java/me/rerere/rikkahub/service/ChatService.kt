@@ -313,6 +313,23 @@ class ChatService(
         }
     }
 
+    /** Best-effort, process-scoped native work; navigation must not cancel initialization. */
+    fun prewarmLocalPrefix(conversationId: Uuid) {
+        appScope.launch(Dispatchers.IO) {
+            try {
+                withLoadedSession(conversationId) { session ->
+                    if (session.getJob() != null || session.state.value.currentMessages.isNotEmpty()) return@withLoadedSession
+                    requestFactory.prewarmLocalPrefix(settingsStore.awaitLoaded(), session.state.value)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // No user-facing error for speculative work; regular generation still works.
+                Log.w(TAG, "LiteRT prefix prewarm skipped; use normal generation", e)
+            }
+        }
+    }
+
     private suspend fun ensureInitialized(session: ConversationSession) {
         session.initialize(
             load = { loadConversation(session.id) },
