@@ -143,15 +143,22 @@ class ChatRequestFactory(
         )
     }
 
-    /** Reuse the real request builder; a fresh user message can still change the prefix. */
-    suspend fun prewarmLocalPrefix(settings: Settings, conversation: Conversation) {
-        if (conversation.currentMessages.isNotEmpty()) return
+    /** Reuse the real request builder, without running OCR or other attachment processing speculatively. */
+    suspend fun prewarmLocalPrefix(settings: Settings, conversation: Conversation, isCurrent: () -> Boolean) {
         val model = settings.getChatModelOf(conversation) ?: return
         val provider = model.findProvider(settings.providers) as? ProviderSetting.LiteRtLocal ?: return
+        val history = conversation.currentMessages
+        if (history.isNotEmpty() && history.last().role != MessageRole.ASSISTANT) return
+        if (history.any { message -> message.parts.any { part ->
+                part is UIMessagePart.Image || part is UIMessagePart.Audio ||
+                    part is UIMessagePart.Video || part is UIMessagePart.Document
+            } }) return
+        if (!isCurrent()) return
         val turn = createContext(settings, conversation)
-        val step = buildStep(turn, emptyList())
+        val step = buildStep(turn, history)
+        if (!isCurrent()) return
         val local = providerManager.getProvider("local_litert") as LiteRtProvider
-        local.prewarmPrefix(provider, step.messages, step.params)
+        local.prewarmPrefix(provider, step.messages, step.params, isCurrent)
     }
 
     /**

@@ -26,6 +26,27 @@ import org.junit.Test
 class LiteRtRuntimeTest {
 
     @Test
+    fun `prewarm replays the whole completed history without a dummy user turn`() {
+        val history = listOf(Turn(ROLE_USER, "question"), Turn(ROLE_ASSISTANT, "answer"))
+        val restored = nativePrewarmHistory(history)!!
+        assertEquals(2, restored.size)
+        assertEquals(com.google.ai.edge.litertlm.Role.MODEL, restored.last().role)
+        assertEquals(emptyList<com.google.ai.edge.litertlm.Message>(), nativePrewarmHistory(emptyList()))
+        assertEquals(null, nativePrewarmHistory(history + Turn(ROLE_USER, "unfinished")))
+    }
+
+    @Test
+    fun `prewarm skips media and incomplete tools`() {
+        val user = Turn(ROLE_USER, "question")
+        val attachment = user.copy(images = listOf(me.rerere.ai.ui.UIMessagePart.Image("file:///one.png")))
+        val tool = NativeReplayPart.Tool("search", "{}", "result", batchId = "batch")
+        assertEquals(null, nativePrewarmHistory(listOf(attachment, Turn(ROLE_ASSISTANT, "answer"))))
+        assertEquals(null, nativePrewarmHistory(listOf(user, Turn(ROLE_ASSISTANT, "tool", listOf(tool)))))
+        val complete = Turn(ROLE_ASSISTANT, "tool + answer", listOf(tool, NativeReplayPart.Text("answer")))
+        assertEquals(com.google.ai.edge.litertlm.Role.MODEL, nativePrewarmHistory(listOf(user, complete))!!.last().role)
+    }
+
+    @Test
     fun `attachment identity is part of warm prefix and cold replay receives original attachment`() {
         val first = Turn(ROLE_USER, "picture", images = listOf(me.rerere.ai.ui.UIMessagePart.Image("file:///one.png")))
         val edited = first.copy(images = listOf(me.rerere.ai.ui.UIMessagePart.Image("file:///two.png")))

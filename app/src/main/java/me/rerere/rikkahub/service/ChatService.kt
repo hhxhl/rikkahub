@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import me.rerere.ai.agent.AgentEvent
 import me.rerere.ai.agent.AgentFinishReason
 import me.rerere.ai.agent.RetryAttempt
@@ -314,13 +316,30 @@ class ChatService(
         }
     }
 
-    /** Best-effort, process-scoped native work; navigation must not cancel initialization. */
+    private val localPrewarmVersion = java.util.concurrent.atomic.AtomicLong(0)
+    private val localPrewarmMutex = Mutex()
+
+    /** Latest visible chat wins; never cancel an in-progress native initialization. */
     fun prewarmLocalPrefix(conversationId: Uuid) {
+        val version = localPrewarmVersion.incrementAndGet()
         appScope.launch(Dispatchers.IO) {
             try {
-                withLoadedSession(conversationId) { session ->
-                    if (session.getJob() != null || session.state.value.currentMessages.isNotEmpty()) return@withLoadedSession
-                    requestFactory.prewarmLocalPrefix(settingsStore.awaitLoaded(), session.state.value)
+                localPrewarmMutex.withLock {
+                    if (localPrewarmVersion.get() != version) return@withLock
+                    withLoadedSession(conversationId) { session ->
+                        if (session.getJob() != null || session.state.value.isAwaitingToolApproval) return@withLoadedSession
+                        if (getConversationJobs().first().values.any { it != null }) return@withLoadedSession
+                        val snapshot = session.state.value
+                        val isCurrent = {
+                            val latest = session.state.value
+                            localPrewarmVersion.get() == version && session.getJob() == null &&
+                                latest.messageNodes == snapshot.messageNodes && latest.config == snapshot.config &&
+                                latest.assistantId == snapshot.assistantId && latest.customSystemPrompt == snapshot.customSystemPrompt &&
+                                latest.workspaceCwd == snapshot.workspaceCwd && latest.modeInjectionIds == snapshot.modeInjectionIds &&
+                                latest.lorebookIds == snapshot.lorebookIds
+                        }
+                        requestFactory.prewarmLocalPrefix(settingsStore.awaitLoaded(), snapshot, isCurrent)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e

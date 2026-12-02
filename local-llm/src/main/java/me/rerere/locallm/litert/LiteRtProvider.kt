@@ -227,8 +227,9 @@ class LiteRtProvider(
         providerSetting: ProviderSetting.LiteRtLocal,
         messages: List<UIMessage>,
         params: TextGenerationParams,
+        isCurrent: () -> Boolean = { true },
     ) {
-        streamTextInternal(providerSetting, messages.filter { it.role == MessageRole.SYSTEM }, params, prefixOnly = true).collect { }
+        streamTextInternal(providerSetting, messages, params, prefixOnly = true, isPrewarmCurrent = isCurrent).collect { }
     }
 
     private fun streamTextInternal(
@@ -236,10 +237,12 @@ class LiteRtProvider(
         messages: List<UIMessage>,
         params: TextGenerationParams,
         prefixOnly: Boolean,
+        isPrewarmCurrent: () -> Boolean = { true },
     ): Flow<StreamChunk> = flow {
         val requestStartedNs = System.nanoTime()
         val requestId = java.util.UUID.randomUUID().toString()
         runtime.withGenerationReservation(prefixOnly) {
+        if (prefixOnly && !isPrewarmCurrent()) return@withGenerationReservation
         val installed = prefs.installedModels(LocalRuntime.LiteRT)
         val modelPath = installed[params.model.modelId]
             ?: throw IllegalStateException("Model ${params.model.modelId} not installed")
@@ -488,9 +491,22 @@ class LiteRtProvider(
         // Match Box: use the model's explicit vision configuration. A failed init is
         // reported instead of silently changing the model's capabilities.
         val effectiveSupportImage = config.supportsImage && config.visionAccelerator != null
-        // First version: text-only, nonempty preface. No fake input or generation.
-        if (prefixOnly && (effectiveSupportImage || config.supportsAudio ||
-                    (combinedSystem.isBlank() && nativeTools.isEmpty()))) return@withGenerationReservation
+        // Prewarm only complete native text history that fits the ordinary cold budget.
+        // Do not trim history, generate compression summaries, or invoke tools speculatively.
+        if (prefixOnly) {
+            if (params.sessionId == null || effectiveSupportImage || config.supportsAudio ||
+                (combinedSystem.isBlank() && nativeTools.isEmpty() && trimmed.isEmpty()) ||
+                turns.size != trimmed.size || nativePrewarmHistory(turns) == null) {
+                Log.i(TAG, "perf: prefixPrewarm=skipped reason=unsupported-history-or-model")
+                return@withGenerationReservation
+            }
+            val estimatedHistory = LiteRtTokenEstimator.estimateTextTokens(renderColdBlob(turns))
+            if (estimatedHistory > historyBudget) {
+                Log.i(TAG, "perf: prefixPrewarm=skipped reason=history-budget")
+                return@withGenerationReservation
+            }
+            Log.i(TAG, "perf: prefixPrewarm=prepare historyTurns=${turns.size} historyEstimatedTokens=$estimatedHistory")
+        }
         val latestUser = trimmed.lastOrNull()?.takeIf { it.role == MessageRole.USER }
         require(effectiveSupportImage || latestUser?.parts?.none { it is UIMessagePart.Image } != false) {
             "The selected local model does not support image input"
@@ -541,6 +557,8 @@ class LiteRtProvider(
                 preferContextCompression = params.preferContextCompression,
                 responseReservePercent = reservePercent,
                 prefixOnly = prefixOnly,
+                sessionId = params.sessionId,
+                isPrewarmCurrent = isPrewarmCurrent,
             )
         } catch (corrupt: LiteRtModelCorruptException) {
             if (prefixOnly) throw corrupt
