@@ -67,7 +67,7 @@ internal fun localToolDescription(name: String, cloudDescription: String): Strin
     "alarm_control" ->
         "闹钟/倒计时: set_alarm(time); dismiss_alarm(time OR label, or clock selects); snooze ringing alarm; set_timer(seconds). dismiss_timer: expired only; show_timers to cancel running timers. Report requests, not confirmed results."
     "app_control" ->
-        "启动应用=open_app(target=应用名/包名，如日历). 相机=camera, 录像=video, 设置=settings, 地图=map, 导航=navigate(may fall back to map search). 手电筒用device_control."
+        "打开应用(target=应用名/包名，如日历、相机、设置). 手电筒用device_control. 失败不重复调用."
     "communication" ->
         "联系人=lookup, 电话=dial, 短信=sms. Open dialer/SMS draft; user calls/sends. Multiple matches: ask, never guess."
     else -> cloudDescription
@@ -112,8 +112,7 @@ internal fun localToolProperties(name: String, properties: JsonObject): JsonObje
             "app" to "App label/package; play only; default configured app",
         )
         "app_control" -> mapOf(
-            "action" to null,
-            "target" to "open_app: exact app name/package; map/navigate: destination; settings: general,wifi,bluetooth,mobile,airplane,location,sound,display,battery,dnd,apps; camera/video: omit",
+            "target" to "Exact app name/package",
         )
         "communication" -> mapOf(
             "action" to null,

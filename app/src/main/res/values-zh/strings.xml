@@ -1987,7 +1987,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="alarm_control_tool_title">闹钟管理</string>
   <string name="alarm_control_tool_desc">调用系统时钟设置、关闭闹钟、稍后提醒及倒计时</string>
   <string name="app_control_tool_title">应用控制</string>
-  <string name="app_control_tool_desc">打开应用、系统设置、地图导航及相机</string>
+  <string name="app_control_tool_desc">打开具有可见桌面入口的应用</string>
   <string name="communication_tool_title">通信管理</string>
   <string name="communication_tool_desc">查询联系人、打开拨号或编辑短信，通话和发送由你确认</string>
   <string name="tool_contacts_permission">授权联系人</string>

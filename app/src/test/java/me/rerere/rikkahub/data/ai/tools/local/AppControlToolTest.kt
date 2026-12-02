@@ -1,9 +1,28 @@
 package me.rerere.rikkahub.data.ai.tools.local
 
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppControlToolTest {
+    @Test
+    fun `launch requires only a nonblank string target`() {
+        assertEquals("日历", parseAppLaunchTarget(Json.parseToJsonElement("""{"target":" 日历 "}""")))
+        assertEquals("example.weather", parseAppLaunchTarget(Json.parseToJsonElement("""{"target":"example.weather"}""")))
+        for (invalid in listOf(
+            """{"action":"camera","target":"weather"}""",
+            """{"action":"open_app","target":"日历"}""",
+            """{"action":"camera"}""",
+            """{"target":""}""",
+            """{"target":null}""",
+            """{"target":42}""",
+            """{}""",
+        )) {
+            assertTrue(invalid, runCatching { parseAppLaunchTarget(Json.parseToJsonElement(invalid)) }.isFailure)
+        }
+    }
+
     @Test
     fun `suggestions exclude hidden and unrelated apps even if hidden names match exactly`() {
         val hidden = AppLookupCandidate("天气", "天气", "example.weather", false)

@@ -1985,7 +1985,7 @@
   <string name="alarm_control_tool_title">Alarm management</string>
   <string name="alarm_control_tool_desc">Set or dismiss alarms, snooze and start timers in the system clock app</string>
   <string name="app_control_tool_title">App control</string>
-  <string name="app_control_tool_desc">Open apps, settings, maps/navigation and camera</string>
+  <string name="app_control_tool_desc">Open apps with a visible launcher entry</string>
   <string name="communication_tool_title">Communication</string>
   <string name="communication_tool_desc">Find contacts, open dialer or draft SMS; you confirm calls and messages</string>
   <string name="tool_contacts_permission">Allow contacts access</string>

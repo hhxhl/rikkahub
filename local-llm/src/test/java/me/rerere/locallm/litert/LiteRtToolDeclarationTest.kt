@@ -367,8 +367,8 @@ class LiteRtToolDeclarationTest {
     }
 
     @Test
-    fun `app and communication compact declarations keep required fields and enums`() {
-        for (name in listOf("app_control", "communication")) {
+    fun `communication compact declaration keeps required fields and enums`() {
+        for (name in listOf("communication")) {
             val props = Json.parseToJsonElement("""{"action":{"type":"string","enum":["test"],"description":"Full action description"},"target":{"type":"string","description":"Full target description"},"future":{"type":"integer","minimum":1,"description":"Unknown field"}}""").jsonObject
             val schema = InputSchema.Obj(props, listOf("action", "target"))
             val t = tool(name, "Online description", schema)
@@ -386,12 +386,24 @@ class LiteRtToolDeclarationTest {
 
 
     @Test
+    fun `app compact declaration requires target only`() {
+        val props = Json.parseToJsonElement("""{"target":{"type":"string","description":"Full target description"}}""").jsonObject
+        val t = tool("app_control", "Online description", InputSchema.Obj(props, listOf("target")))
+        val params = describe(t)["parameters"]!!.jsonObject
+        val compact = params["properties"]!!.jsonObject
+        assertEquals(setOf("target"), compact.keys)
+        assertEquals(listOf("target"), params["required"]!!.jsonArray.map { it.jsonPrimitive.content })
+        assertEquals("Exact app name/package", compact["target"]!!.jsonObject["description"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun `localized tool hints distinguish launching apps from device actions`() {
         val app = localToolDescription("app_control", "")
         val device = localToolDescription("device_control", "")
         val calendar = localToolDescription("calendar", "")
-        assertTrue(app.contains("open_app(target=应用名/包名，如日历)"))
-        assertTrue(app.contains("相机=camera"))
+        assertTrue(app.contains("target=应用名/包名，如日历、相机、设置"))
+        assertTrue(!app.contains("open_app"))
+        assertTrue(!app.contains("action="))
         assertTrue(app.contains("手电筒用device_control"))
         assertTrue(device.contains("手电筒=kind:torch,on:true/false"))
         assertTrue(calendar.contains("不打开日历App(use app_control)"))

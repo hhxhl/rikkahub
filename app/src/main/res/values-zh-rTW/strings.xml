@@ -1970,7 +1970,7 @@
   <string name="alarm_control_tool_title">鬧鐘管理</string>
   <string name="alarm_control_tool_desc">呼叫系統時鐘設定、關閉鬧鐘、稍後提醒及倒數計時</string>
   <string name="app_control_tool_title">應用程式控制</string>
-  <string name="app_control_tool_desc">開啟應用程式、系統設定、地圖導航及相機</string>
+  <string name="app_control_tool_desc">開啟具有可見啟動器入口的應用程式</string>
   <string name="communication_tool_title">通訊管理</string>
   <string name="communication_tool_desc">查詢聯絡人、開啟撥號或編輯簡訊，通話及傳送由你確認</string>
   <string name="tool_contacts_permission">授權聯絡人</string>
