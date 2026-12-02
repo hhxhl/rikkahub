@@ -20,12 +20,12 @@ internal fun parseAppLaunchTarget(args: JsonElement): String {
 
 internal fun buildAppControlTool(context: Context): Tool = Tool(
     name = "app_control",
-    description = "Open a visible Launcher app by exact app name or package. On failure choose an intended candidate or ask; never repeat failed arguments.",
+    description = "Open a visible Launcher app. Copy the requested app name verbatim. Use a known exact package only; on failure choose the intended candidate or ask. Never repeat failed arguments.",
     parameters = {
         InputSchema.Obj(properties = buildJsonObject {
             put("target", buildJsonObject {
                 put("type", "string")
-                put("description", "Exact app name or package")
+                put("description", "App name exactly as written by user; do not translate. Exact known package also allowed; never invent one.")
             })
         }, required = listOf("target"))
     },
@@ -60,6 +60,21 @@ internal data class AppLookupCandidate(
     val launchable: Boolean,
 )
 
+/** Exact package first, then exact Activity or Application label.
+ * Keep blocked packages in ambiguity checks; the executor still rejects them.
+ * Never use fuzzy matches for execution.
+ */
+internal fun exactAppPackages(target: String, apps: List<AppLookupCandidate>): List<String> {
+    val query = target.trim()
+    if (query.isEmpty()) return emptyList()
+    val visible = apps.filter { it.launchable }
+    if (visible.any { it.packageName == query }) return listOf(query)
+    return visible.filter {
+        it.name.equals(query, ignoreCase = true) ||
+            it.applicationName.equals(query, ignoreCase = true)
+    }.map { it.packageName }.distinct()
+}
+
 /** Suggestions only: never silently launch a fuzzy match or a disabled component. */
 internal fun relatedAppCandidates(target: String, apps: List<AppLookupCandidate>): List<AppLookupCandidate> {
     val query = target.trim().lowercase(java.util.Locale.ROOT)
@@ -91,22 +106,21 @@ private fun resolveLaunchableApp(context: Context, target: String): String {
         activity.enabled && activity.exported && activity.applicationInfo.enabled &&
             pm.getLaunchIntentForPackage(activity.packageName) != null
     }
-    if (target.contains('.') && apps.any { it.activityInfo.packageName == target }) return target
-    val exact = apps.filter { it.loadLabel(pm).toString().equals(target, ignoreCase = true) }
-        .map { it.activityInfo.packageName }.distinct()
-    if (exact.size == 1) return exact.single()
-
-    // Suggest only apps from the same enabled Launcher result set.
-    fun candidate(info: ResolveInfo): AppLookupCandidate? = runCatching {
+    // Match and suggest from exactly the same enabled Launcher result set.
+    // A label lookup failure must not prevent a valid exact package match.
+    fun candidate(info: ResolveInfo): AppLookupCandidate {
         val activity = info.activityInfo
-        AppLookupCandidate(
-            name = info.loadLabel(pm).toString(),
-            applicationName = pm.getApplicationLabel(activity.applicationInfo).toString(),
+        return AppLookupCandidate(
+            name = runCatching { info.loadLabel(pm).toString() }.getOrDefault(""),
+            applicationName = runCatching { pm.getApplicationLabel(activity.applicationInfo).toString() }.getOrDefault(""),
             packageName = activity.packageName,
             launchable = true,
         )
-    }.getOrNull()
-    val candidates = relatedAppCandidates(target, apps.mapNotNull(::candidate))
+    }
+    val visibleApps = apps.map(::candidate)
+    val exact = exactAppPackages(target, visibleApps)
+    if (exact.size == 1) return exact.single()
+    val candidates = relatedAppCandidates(target, visibleApps)
     throw AppLookupFailure(buildJsonObject {
         put("error", if (exact.isEmpty()) "No matching launcher app found" else "Multiple apps match")
         put("code", if (exact.isEmpty()) "APP_NOT_FOUND" else "APP_AMBIGUOUS")
@@ -114,16 +128,16 @@ private fun resolveLaunchableApp(context: Context, target: String): String {
         put("candidates", buildJsonArray {
             candidates.forEach { app ->
                 add(buildJsonObject {
-                    put("name", app.name)
+                    put("name", app.name.ifBlank { app.applicationName }.ifBlank { app.packageName })
                     put("package", app.packageName)
                     put("launchable", app.launchable)
                 })
             }
         })
         put("message", if (candidates.isNotEmpty()) {
-            "Choose a launchable candidate by exact package if it is the intended app; otherwise ask the user. Do not repeat the failed arguments."
+            "Use intended candidate package or ask; never repeat failed target."
         } else {
-            "No matching launcher app is available. Ask the user; do not repeat the failed arguments."
+            "Ask for exact app name or package; never repeat failed target."
         })
     })
 }

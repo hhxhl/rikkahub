@@ -56,12 +56,52 @@ internal fun compactLocalToolOutput(toolName: String, rawOutput: String, maxByte
     if (output.utf8Size() <= maxBytes) return output
 
     val parsed = parseStructuredResult(output)
+    if (parsed is JsonObject && toolName == "app_control") {
+        return compactAppControlOutput(parsed, maxBytes)
+    }
     if (parsed != null) return compactStructuredToolOutput(parsed, maxBytes)
 
     // Only genuinely unstructured text may be shortened as plain text.
     val marker = "\n[Tool output shortened for local context]"
     if (maxBytes <= marker.length) return utf8Prefix(output, maxBytes)
     return utf8Prefix(output, maxBytes - marker.length) + marker
+}
+
+/**
+ * App launch targets and candidate records are identifiers, not free text.
+ * Preserve complete records and a safe correction instruction. Reduce the
+ * number of candidates only when necessary and mark the result truncated.
+ * Never present a shortened package or an apparently empty candidate list
+ * when a real candidate exists. The normal context budget still applies.
+ */
+private fun compactAppControlOutput(root: JsonObject, maxBytes: Int): String {
+    val candidates = root["candidates"] as? JsonArray
+    val core = root.filterKeys {
+        isEssentialResultField(it) || it in setOf("target", "package", "client_repeat_blocked")
+    }
+    val hasError = "error" in root
+    val blocked = root["client_repeat_blocked"] == JsonPrimitive(true)
+    val minimum = if (candidates.isNullOrEmpty()) 0 else 1
+    for (count in (candidates?.size ?: 0) downTo minimum) {
+        val compact = buildJsonObject {
+            core.forEach { (key, value) -> put(key, value) }
+            if (candidates != null) put("candidates", JsonArray(candidates.take(count)))
+            if (hasError && candidates != null) {
+                // Keep the actionable meaning of message/retry_instruction without
+                // duplicating lengthy prose from the shared repeat-failure guard.
+                put("message", if (count > 0) {
+                    "Use intended package or ask; never repeat failed target."
+                } else {
+                    "Ask for exact app name or package; never repeat failed target."
+                })
+            } else if (blocked) {
+                put("retry_instruction", "Change arguments or ask; never repeat failed call.")
+            }
+            put("truncated", true)
+        }.toString()
+        if (compact.utf8Size() <= maxBytes) return compact
+    }
+    throw LocalContextBudgetException("App launch result identifiers or candidates exceed the local output budget; increase context or reduce tools.")
 }
 
 /**

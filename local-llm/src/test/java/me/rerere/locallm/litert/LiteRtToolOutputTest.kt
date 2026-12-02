@@ -113,4 +113,39 @@ class LiteRtToolOutputTest {
         val raw = "invalid".repeat(900)
         assertEquals(500, compactLocalToolOutput("search_web", raw).length)
     }
+    @Test
+    fun `app lookup retains complete candidates and correction guidance when compacted`() {
+        val first = """{"name":"日历","package":"ws.xsoh.etar","launchable":true}"""
+        val second = """{"name":"其他日历","package":"example.calendar.other","launchable":true}"""
+        val raw = """{"error":"No matching launcher app found","code":"APP_NOT_FOUND","target":"Calendar","candidates":[$first,$second],"message":"${"x".repeat(400)}","client_repeat_blocked":true,"retry_instruction":"${"y".repeat(400)}"}"""
+        val expected = """{"error":"No matching launcher app found","code":"APP_NOT_FOUND","target":"Calendar","client_repeat_blocked":true,"candidates":[$first],"message":"Use intended package or ask; never repeat failed target.","truncated":true}"""
+        val budget = expected.toByteArray(Charsets.UTF_8).size
+        val output = compactLocalToolOutput("app_control", raw, budget)
+        val parsed = Json.parseToJsonElement(output).jsonObject
+        assertTrue(output.toByteArray(Charsets.UTF_8).size <= budget)
+        assertEquals(Json.parseToJsonElement(expected), parsed)
+        assertEquals(Json.parseToJsonElement(first), parsed["candidates"]!!.jsonArray.single())
+        assertTrue(runCatching { compactLocalToolOutput("app_control", raw, budget - 1) }.exceptionOrNull() is LocalContextBudgetException)
+    }
+
+    @Test
+    fun `app result keeps all candidates when they fit and does not modify short output`() {
+        val raw = """{"error":"Multiple apps match","code":"APP_AMBIGUOUS","target":"日历","candidates":[{"name":"日历","package":"ws.xsoh.etar","launchable":true},{"name":"日历","package":"example.calendar","launchable":true}],"message":"Use intended candidate or ask."}"""
+        assertEquals(raw, compactLocalToolOutput("app_control", raw, 1024))
+        val original = Json.parseToJsonElement(raw).jsonObject
+        val bulky = raw.dropLast(1) + ""","extra":"${"x".repeat(1000)}"}"""
+        val parsed = Json.parseToJsonElement(compactLocalToolOutput("app_control", bulky, 400)).jsonObject
+        assertEquals(original["candidates"], parsed["candidates"])
+        assertEquals(original["target"], parsed["target"])
+    }
+
+    @Test
+    fun `app success preserves full package and target rather than shortening them`() {
+        val raw = """{"status":"requested","target":"日历","package":"ws.xsoh.etar","extra":"${"x".repeat(500)}"}"""
+        val out = Json.parseToJsonElement(compactLocalToolOutput("app_control", raw, 128)).jsonObject
+        assertEquals("requested", out["status"]!!.jsonPrimitive.content)
+        assertEquals("日历", out["target"]!!.jsonPrimitive.content)
+        assertEquals("ws.xsoh.etar", out["package"]!!.jsonPrimitive.content)
+        assertTrue(runCatching { compactLocalToolOutput("app_control", raw, 32) }.exceptionOrNull() is LocalContextBudgetException)
+    }
 }

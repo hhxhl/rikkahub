@@ -42,4 +42,29 @@ class AppControlToolTest {
         assertEquals(1, matches.size)
         assertEquals("example.weather", matches.single().packageName)
     }
+    @Test
+    fun `exact matching uses both labels but never fuzzy names`() {
+        val calendar = AppLookupCandidate("Etar", "日历", "ws.xsoh.etar", true)
+        val weather = AppLookupCandidate("天气", "Weather", "example.weather", true)
+        val apps = listOf(calendar, weather)
+        assertEquals(listOf(calendar.packageName), exactAppPackages("日历", apps))
+        assertEquals(listOf(calendar.packageName), exactAppPackages("etar", apps))
+        assertEquals(listOf(weather.packageName), exactAppPackages("Weather", apps))
+        assertEquals(emptyList<String>(), exactAppPackages("Calendar", apps))
+        assertEquals(emptyList<String>(), exactAppPackages("weath", apps))
+        assertEquals(emptyList<String>(), exactAppPackages("日历", listOf(calendar.copy(launchable = false))))
+    }
+
+    @Test
+    fun `package match takes precedence and conflicting labels remain ambiguous`() {
+        val first = AppLookupCandidate("日历", "Etar", "ws.xsoh.etar", true)
+        val alias = first.copy(name = "Calendar")
+        val second = AppLookupCandidate("Calendar", "日历", "example.calendar", true)
+        val misleadingLabel = AppLookupCandidate("ws.xsoh.etar", "Other", "example.other", true)
+        val apps = listOf(first, alias, second, misleadingLabel)
+        assertEquals(listOf(first.packageName), exactAppPackages("ws.xsoh.etar", apps))
+        assertEquals(listOf(first.packageName, second.packageName), exactAppPackages("日历", apps))
+        assertEquals(listOf(first.packageName), exactAppPackages("日历", listOf(first, alias)))
+        assertEquals(emptyList<String>(), exactAppPackages("ws.xsoh.etar", listOf(first.copy(launchable = false))))
+    }
 }
