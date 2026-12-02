@@ -124,6 +124,7 @@ fun ProviderConfigureLiteRT(
     val context = LocalContext.current
     val prefs = koinInject<LocalRuntimePreferences>()
     val runtime = koinInject<LiteRtRuntime>()
+    val embeddingRuntime = koinInject<me.rerere.locallm.litert.LiteRtEmbeddingRuntime>()
     val settingsStore = koinInject<SettingsStore>()
     val client = koinInject<OkHttpClient>()
     val scope = rememberCoroutineScope()
@@ -494,7 +495,8 @@ fun ProviderConfigureLiteRT(
                         enabled = !busy,
                         onClick = {
                             submit(LiteRtConfigSection.MODELS) {
-                                runtime.closeIfLoaded()
+                                if (model.type == me.rerere.ai.provider.ModelType.EMBEDDING) embeddingRuntime.unload()
+                                else runtime.closeIfLoaded()
                                 val path = installed[model.modelId]
                                 prefs.removeInstalledModel(LocalRuntime.LiteRT, model.modelId)
                                 if (path != null) {
@@ -518,7 +520,24 @@ fun ProviderConfigureLiteRT(
                         },
                     ) { Text("移除") }
                 }
-                Row(
+                if (model.type == me.rerere.ai.provider.ModelType.EMBEDDING) {
+                    Text("Embedding · CPU", style = MaterialTheme.typography.bodySmall)
+                    var testText by remember(model.id) { mutableStateOf("如何远程访问家庭网络？") }
+                    OutlinedTextField(value = testText, onValueChange = { testText = it }, label = { Text("测试文本") }, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(enabled = !busy && model.modelId in installed && testText.isNotBlank(), onClick = {
+                            submit(LiteRtConfigSection.MODELS) {
+                                val path = checkNotNull(installed[model.modelId])
+                                val start = android.os.SystemClock.elapsedRealtime()
+                                val vector = embeddingRuntime.embed(path, testText)
+                                status = "向量维度：${vector.size}；总耗时：${android.os.SystemClock.elapsedRealtime() - start} ms"
+                            }
+                        }) { Text("测试向量化") }
+                        TextButton(enabled = !busy, onClick = {
+                            submit(LiteRtConfigSection.MODELS) { embeddingRuntime.unload(); status = "嵌入模型已释放" }
+                        }) { Text("释放") }
+                    }
+                } else Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {

@@ -135,6 +135,11 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
         providers = settings.providers,
         type = ModelType.CHAT,
     )
+    val embeddingModel = rememberModelListState(
+        modelId = settings.embeddingModelId,
+        providers = settings.providers.filterIsInstance<me.rerere.ai.provider.ProviderSetting.LiteRtLocal>(),
+        type = ModelType.EMBEDDING,
+    )
     val memoryModel = rememberModelListState(
         modelId = settings.memoryModelId,
         providers = settings.providers,
@@ -211,6 +216,17 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
             }
         }
         item {
+            CardGroup {
+                formItem(
+                    headlineContent = { Text("嵌入模型") },
+                    supportingContent = { Text("本地文本向量化；未选择时禁用") },
+                ) {
+                    ModelField(model = embeddingModel.currentModel, onClick = { embeddingModel.open() },
+                        placeholder = "未启用", onClear = { vm.updateSettings { it.copy(embeddingModelId = null) } })
+                }
+            }
+        }
+        item {
             // 没设置时用快速模型，配色和它保持一致
             val containerColor = MaterialTheme.colorScheme.tertiaryContainer
             val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
@@ -271,6 +287,9 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
     }
     ModelListSheet(state = fastModel) {
         vm.updateSettings { latest -> latest.copy(fastModelId = it.id) }
+    }
+    ModelListSheet(state = embeddingModel) {
+        vm.updateSettings { latest -> latest.copy(embeddingModelId = it.id) }
     }
     ModelListSheet(state = memoryModel) {
         vm.updateSettings { latest -> latest.copy(memoryModelId = it.id) }
