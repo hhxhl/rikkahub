@@ -71,15 +71,17 @@ class LiteRtPreloader(
         val contextCeiling = LiteRtModelFile.resolveContextCeiling(
             File(path), modelFile, config,
         )
-        val tokens = LiteRtProvider.configuredContextTokens(config, contextCeiling, prefs.maxNumTokensOverride(LocalRuntime.LiteRT))
+        val settings = prefs.liteRtRuntimeSettings(LocalRuntime.LiteRT)
+        val tokens = LiteRtProvider.configuredContextTokens(config, contextCeiling, settings.maxNumTokensOverride)
         if (tokens <= 352) return LiteRtRuntime.PreloadResult.FAILED
-        val imageSupport = config.supportsImage && config.visionAccelerator != null
+        val imageSupport = settings.visionEnabled && config.supportsImage && config.visionAccelerator != null
         return runtime.preloadEngine(
             modelPath = path,
             preferredAccel = prefs.modelAccelerator(LocalRuntime.LiteRT, modelFile),
             maxNumTokens = tokens,
             supportImage = imageSupport,
-            supportAudio = config.supportsAudio,
+            supportAudio = settings.audioEnabled && config.supportsAudio,
+            speculativeDecoding = settings.speculativeDecoding,
             visionAccelerator = config.visionAccelerator ?: "gpu",
         )
     }

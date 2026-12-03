@@ -442,7 +442,7 @@ class LiteRtProvider(
         // An invalid old tool result must prevent Warm reuse but still allow the
         // cold path to request compression or safely trim complete older segments.
         val projected = trimmed.map { message ->
-            message to captureLocalBudgetFailure { message.toTurn(historyBudget, config) }
+            message to captureLocalBudgetFailure { message.toTurn(historyBudget, config.copy(supportsImage = config.supportsImage && runtimeSettings.visionEnabled, supportsAudio = config.supportsAudio && runtimeSettings.audioEnabled)) }
         }
         fun projectedTurns(entries: List<Pair<UIMessage, Result<Turn>>>): List<Turn>? {
             if (entries.any { it.second.isFailure }) return null
@@ -525,11 +525,12 @@ class LiteRtProvider(
 
         // Match Box: use the model's explicit vision configuration. A failed init is
         // reported instead of silently changing the model's capabilities.
-        val effectiveSupportImage = config.supportsImage && config.visionAccelerator != null
+        val effectiveSupportImage = runtimeSettings.visionEnabled && config.supportsImage && config.visionAccelerator != null
+        val effectiveSupportAudio = runtimeSettings.audioEnabled && config.supportsAudio
         // Prewarm only complete native text history that fits the ordinary cold budget.
         // Do not trim history, generate compression summaries, or invoke tools speculatively.
         if (prefixOnly) {
-            if (params.sessionId == null || effectiveSupportImage || config.supportsAudio ||
+            if (params.sessionId == null || effectiveSupportImage || effectiveSupportAudio ||
                 (combinedSystem.isBlank() && nativeTools.isEmpty() && trimmed.isEmpty()) ||
                 turns.size != trimmed.size || nativePrewarmHistory(turns) == null) {
                 Log.i(TAG, "perf: prefixPrewarm=skipped reason=unsupported-history-or-model")
@@ -546,7 +547,7 @@ class LiteRtProvider(
         require(effectiveSupportImage || latestUser?.parts?.none { it is UIMessagePart.Image } != false) {
             "The selected local model does not support image input"
         }
-        require(config.supportsAudio || latestUser?.parts?.none { it is UIMessagePart.Audio } != false) {
+        require(effectiveSupportAudio || latestUser?.parts?.none { it is UIMessagePart.Audio } != false) {
             "The selected local model does not support audio input"
         }
 
@@ -564,14 +565,8 @@ class LiteRtProvider(
                 preferredAccel = selectedBackend,
                 maxNumTokens = effectiveMaxNumTokens,
                 supportImage = effectiveSupportImage,
-                supportAudio = config.supportsAudio,
-                // Match Google AI Edge Gallery: speculative decoding is an explicit user
-                // opt-in (their `ConfigKeys.ENABLE_SPECULATIVE_DECODING` defaults to false).
-                // Forcing it on whenever the model file supports it has been a candidate
-                // contributor to GPU init regressions on Adreno-class devices; matching
-                // Gallery removes that variable. Re-enable if/when we expose a settings
-                // toggle and the user explicitly opts in.
-                speculativeDecoding = false,
+                supportAudio = effectiveSupportAudio,
+                speculativeDecoding = runtimeSettings.speculativeDecoding,
                 visionAccelerator = config.visionAccelerator ?: "gpu",
                 systemInstructionText = combinedSystem.ifBlank { null },
                 tools = nativeTools,
@@ -636,7 +631,7 @@ class LiteRtProvider(
         // to an engine with no vision executor crashes the native runtime (SIGSEGV in
         // liblitertlm_jni.so). See [decideImageForwarding].
         val imageDecision = decideImageForwarding(
-            modelImageCapable = config.supportsImage && config.visionAccelerator != null,
+            modelImageCapable = effectiveSupportImage,
             visionEnabledPostLoad = outcome.visionEnabled,
             userSentImages = userImageParts.isNotEmpty(),
         )
@@ -653,7 +648,7 @@ class LiteRtProvider(
             "Cannot read one or more image attachments"
         }
         val audioParts = lastUser?.parts?.filterIsInstance<UIMessagePart.Audio>().orEmpty()
-        val turnAudio: List<ByteArray> = if (config.supportsAudio) {
+        val turnAudio: List<ByteArray> = if (effectiveSupportAudio) {
             audioParts.map { it.toLiteRtAudioBytes(context) ?: error("Cannot read an audio attachment") }
         } else emptyList()
         if (turnImages.isNotEmpty() || turnAudio.isNotEmpty()) {

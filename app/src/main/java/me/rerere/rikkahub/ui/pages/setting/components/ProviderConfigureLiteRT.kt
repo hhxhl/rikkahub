@@ -142,6 +142,9 @@ fun ProviderConfigureLiteRT(
     var reservePercentField by remember(runSettings) { mutableStateOf((runSettings?.responseReservePercent ?: 25).toString()) }
     var toolBudgetPercentField by remember(runSettings) { mutableStateOf((runSettings?.toolBudgetPercent ?: 50).toString()) }
     var toolThresholdField by remember(runSettings) { mutableStateOf((runSettings?.toolEnableThresholdTokens ?: 1280).toString()) }
+    var visionEnabled by remember(runSettings) { mutableStateOf(runSettings?.visionEnabled ?: true) }
+    var audioEnabled by remember(runSettings) { mutableStateOf(runSettings?.audioEnabled ?: true) }
+    var speculativeDecoding by remember(runSettings) { mutableStateOf(runSettings?.speculativeDecoding ?: false) }
     var constrainedDecoding by remember(runSettings) { mutableStateOf(runSettings?.constrainedDecoding ?: true) }
     var idleMinutesField by remember(runSettings) { mutableStateOf((runSettings?.idleTeardownMinutes ?: 5).toString()) }
     var repetitionField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.repetitionPenalty ?: 1.1f).toString()) }
@@ -320,6 +323,30 @@ fun ProviderConfigureLiteRT(
                 Switch(checked = constrainedDecoding, onCheckedChange = { constrainedDecoding = it }, enabled = !busy && runSettings != null)
             }
             HorizontalDivider()
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("视觉输入", style = MaterialTheme.typography.titleSmall)
+                    Text("启用模型支持的视觉后端。关闭可减少初始化耗时和内存占用。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = visionEnabled, onCheckedChange = { visionEnabled = it }, enabled = !busy && runSettings != null)
+            }
+            HorizontalDivider()
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("音频输入", style = MaterialTheme.typography.titleSmall)
+                    Text("启用模型支持的音频后端。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = audioEnabled, onCheckedChange = { audioEnabled = it }, enabled = !busy && runSettings != null)
+            }
+            HorizontalDivider()
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("推测解码", style = MaterialTheme.typography.titleSmall)
+                    Text("模型支持时加速 Token 生成，可能增加初始化耗时和内存占用。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = speculativeDecoding, onCheckedChange = { speculativeDecoding = it }, enabled = !busy && runSettings != null)
+            }
+            HorizontalDivider()
             LiteRtNumericSettingRow(
                 title = "模型空闲释放时间",
                 description = "空闲达到该时间后释放模型与 KV Cache；0 表示不自动释放。",
@@ -432,6 +459,8 @@ fun ProviderConfigureLiteRT(
                         val ngramWindow = ngramWindowField.toIntOrNull()
                         require(ngramWindow != null && ngramWindow >= 0) { "N-gram 历史窗口请输入非负整数" }
                         val contextChanged = runSettings?.maxNumTokensOverride != tokens
+                        val engineChanged = contextChanged || runSettings?.visionEnabled != visionEnabled ||
+                            runSettings?.audioEnabled != audioEnabled || runSettings?.speculativeDecoding != speculativeDecoding
                         prefs.setLiteRtRuntimeSettings(
                             LocalRuntime.LiteRT,
                             LiteRtRuntimeSettings(
@@ -441,6 +470,9 @@ fun ProviderConfigureLiteRT(
                                 toolEnableThresholdTokens = toolThreshold,
                                 toolBudgetPercent = toolBudgetPercent,
                                 constrainedDecoding = constrainedDecoding,
+                                speculativeDecoding = speculativeDecoding,
+                                audioEnabled = audioEnabled,
+                                visionEnabled = visionEnabled,
                                 idleTeardownMinutes = idleMinutes,
                                 decoding = LiteRtDecodingSettings(
                                     repetitionPenalty = repetition,
@@ -456,9 +488,9 @@ fun ProviderConfigureLiteRT(
                         // changes affect prompt/tool budgeting on the next request without reloading.
                         // System-message changes invalidate the Conversation key on the
                         // next request; retention updates are observed by the runtime.
-                        if (contextChanged) runtime.closeIfLoaded()
-                        status = if (contextChanged) {
-                            "设置已保存；新上下文长度将在下次加载模型时生效"
+                        if (engineChanged) runtime.closeIfLoaded()
+                        status = if (engineChanged) {
+                            "设置已保存；新 Engine 配置将在下次加载模型时生效"
                         } else {
                             "模型运行设置已保存"
                         }

@@ -27,6 +27,9 @@ data class LiteRtRuntimeSettings(
     val toolBudgetPercent: Int = 50,
     val decoding: LiteRtDecodingSettings = LiteRtDecodingSettings(),
     val constrainedDecoding: Boolean = true,
+    val speculativeDecoding: Boolean = false,
+    val audioEnabled: Boolean = true,
+    val visionEnabled: Boolean = true,
 )
 
 /**
@@ -220,6 +223,9 @@ class LocalRuntimePreferences(private val context: Context) {
                 toolBudgetPercent = values[toolBudgetPercentKey(runtime)] ?: 50,
                 idleTeardownMinutes = values[idleTeardownMinutesKey(runtime)] ?: 5,
                 constrainedDecoding = values[constrainedDecodingKey(runtime)] ?: true,
+                speculativeDecoding = values[speculativeDecodingKey(runtime)] ?: false,
+                audioEnabled = values[audioEnabledKey(runtime)] ?: true,
+                visionEnabled = values[visionEnabledKey(runtime)] ?: true,
                 decoding = LiteRtDecodingSettings(
                     repetitionPenalty = values[repetitionPenaltyKey(runtime)] ?: 1.1f,
                     presencePenalty = values[presencePenaltyKey(runtime)] ?: 0f,
@@ -253,6 +259,9 @@ class LocalRuntimePreferences(private val context: Context) {
             values[toolBudgetPercentKey(runtime)] = settings.toolBudgetPercent
             values[idleTeardownMinutesKey(runtime)] = settings.idleTeardownMinutes
             values[constrainedDecodingKey(runtime)] = settings.constrainedDecoding
+            values[speculativeDecodingKey(runtime)] = settings.speculativeDecoding
+            values[audioEnabledKey(runtime)] = settings.audioEnabled
+            values[visionEnabledKey(runtime)] = settings.visionEnabled
             values[repetitionPenaltyKey(runtime)] = settings.decoding.repetitionPenalty
             values[presencePenaltyKey(runtime)] = settings.decoding.presencePenalty
             values[frequencyPenaltyKey(runtime)] = settings.decoding.frequencyPenalty
@@ -261,6 +270,15 @@ class LocalRuntimePreferences(private val context: Context) {
             values[ngramWindowKey(runtime)] = settings.decoding.ngramWindowSize
         }
     }
+
+    private fun visionEnabledKey(runtime: LocalRuntime) =
+        booleanPreferencesKey("vision_enabled_${runtime.displayName}")
+
+    private fun audioEnabledKey(runtime: LocalRuntime) =
+        booleanPreferencesKey("audio_enabled_${runtime.displayName}")
+
+    private fun speculativeDecodingKey(runtime: LocalRuntime) =
+        booleanPreferencesKey("speculative_decoding_${runtime.displayName}")
 
     private fun constrainedDecodingKey(runtime: LocalRuntime) =
         booleanPreferencesKey("constrained_decoding_${runtime.displayName}")

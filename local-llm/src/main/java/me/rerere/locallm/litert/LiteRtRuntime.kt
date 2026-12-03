@@ -713,20 +713,25 @@ class LiteRtRuntime(
         supportImage: Boolean = false,
         supportAudio: Boolean = false,
         visionAccelerator: String = "gpu",
+        speculativeDecoding: Boolean = false,
     ): PreloadResult = mutex.withLock {
         if (!retireQuarantinedLocked()) return@withLock PreloadResult.DEFERRED
         require(preferredAccel in setOf("CPU", "GPU", "NPU")) {
             "Unsupported LiteRT backend: $preferredAccel"
         }
         val accel = preferredAccel
-        // Provider currently uses speculativeDecoding=false for all models.
+        val fileSupportsSpec = try {
+            ModelInfo.from(modelPath).use { info ->
+                (info as? ModelInfo.Llm)?.hasSpeculativeDecodingSupport() == true
+            }
+        } catch (_: Throwable) { false }
         val key = EngineKey(
             modelPath = modelPath,
             accelerator = accel,
             maxNumTokens = maxNumTokens,
             supportImage = supportImage,
             supportAudio = supportAudio,
-            speculativeDecoding = false,
+            speculativeDecoding = speculativeDecoding && fileSupportsSpec,
             visionAccelerator = visionAccelerator,
         )
         val existing = loaded
@@ -755,18 +760,14 @@ class LiteRtRuntime(
         preloaded = null
         publishBackendStatus()
 
-        val fileSupportsSpec = try {
-            ModelInfo.from(modelPath).use { info ->
-                (info as? ModelInfo.Llm)?.hasSpeculativeDecodingSupport() == true
-            }
-        } catch (_: Throwable) { false }
+
         try {
             val engine = createEngineWithBackend(key, accel)
             preloaded = PreloadedEngine(
                 engineKey = key,
                 engine = engine,
                 fileSupportsSpeculativeDecoding = fileSupportsSpec,
-                speculativeDecodingEngaged = false,
+                speculativeDecodingEngaged = key.speculativeDecoding,
             )
             publishBackendStatus()
             android.util.Log.i(
