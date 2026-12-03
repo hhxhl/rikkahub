@@ -4,6 +4,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.elementNames
+import me.rerere.locallm.litert.EmbeddingBackend
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.asr.ASRProviderSetting
@@ -58,6 +59,7 @@ class SettingsFieldsTest {
         assertEquals(0.9f, stored["auto_compress_threshold"])
         assertEquals("title", stored["title_prompt"])
         assertEquals("00000000-0000-0000-0000-000000000001", stored["chat_model"])
+        assertEquals("GPU", stored["embedding_backend"])
         assertEquals("LOW", stored["fast_model_reasoning_level"])
         assertEquals("""[{"id":"00000000-0000-0000-0000-000000000007","name":"tag"}]""", stored["assistant_tags"])
         assertEquals("""{"resultSize":3}""", stored["search_common"])
@@ -76,6 +78,7 @@ class SettingsFieldsTest {
         assertEquals(null, settings.selectedASRProviderId)
         assertEquals(null, settings.memoryModelId)
         assertEquals(null, settings.embeddingModelId)
+        assertEquals(EmbeddingBackend.CPU, settings.embeddingBackend)
         assertEquals(true, settings.dynamicColor)
         assertEquals(8080, settings.webServerPort)
     }
@@ -132,6 +135,7 @@ private val SAMPLE = Settings(
     chatModelId = id(1),
     fastModelId = id(2),
     embeddingModelId = id(32),
+    embeddingBackend = EmbeddingBackend.GPU,
     fastModelReasoningLevel = ReasoningLevel.LOW,
     memoryModelId = id(6),
     memoryModelReasoningLevel = ReasoningLevel.HIGH,
@@ -191,6 +195,7 @@ private val STORED_KEYS = setOf(
     "chat_model",
     "fast_model",
     "embedding_model",
+    "embedding_backend",
     "fast_model_reasoning_level",
     "memory_model",
     "memory_model_reasoning_level",
