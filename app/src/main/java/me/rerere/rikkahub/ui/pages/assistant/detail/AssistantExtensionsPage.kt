@@ -14,6 +14,19 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.TextButton
+import me.rerere.rikkahub.data.knowledge.KnowledgeLibrary
+import me.rerere.rikkahub.data.knowledge.KnowledgeRepository
+import me.rerere.rikkahub.ui.components.ui.PagerTab
+import org.koin.compose.koinInject
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -43,7 +56,15 @@ fun AssistantExtensionsPage(id: String) {
     val skills by vm.skills.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val pagerState = rememberPagerState { ExtensionTab.entries.size }
+    val knowledgeTab = remember { object : PagerTab {
+        override val icon = ExtensionTab.LOREBOOKS.icon
+        override val label: String @Composable get() = "知识库"
+    } }
+    val tabs = remember { ExtensionTab.entries.toList() + knowledgeTab }
+    val pagerState = rememberPagerState { tabs.size }
+    val knowledge = koinInject<KnowledgeRepository>()
+    var libraries by remember { mutableStateOf(emptyList<KnowledgeLibrary>()) }
+    LaunchedEffect(pagerState.currentPage) { if (pagerState.currentPage == 4) libraries = knowledge.libraries() }
     val listPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
     // 页面背景比 sheet 深，列表项用更亮的容器色才分得开
     val listColors = ListItemDefaults.segmentedColors(
@@ -69,7 +90,7 @@ fun AssistantExtensionsPage(id: String) {
         ) {
             PagerTabs(
                 pagerState = pagerState,
-                tabs = ExtensionTab.entries,
+                tabs = tabs,
                 modifier = Modifier.padding(bottom = 4.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
             )
@@ -153,6 +174,18 @@ fun AssistantExtensionsPage(id: String) {
                         }
                     }
 
+                    4 -> {
+                        LazyColumn(contentPadding = listPadding) {
+                            item { TextButton(onClick = { navController.navigate(Screen.Knowledge) }) { Text("管理知识库") } }
+                            items(libraries, key = { it.id }) { library ->
+                                ListItem(headlineContent = { Text(library.name) }, trailingContent = {
+                                    Checkbox(checked = library.id in assistant.knowledgeBaseIds, onCheckedChange = { checked ->
+                                        vm.update(assistant.copy(knowledgeBaseIds = if (checked) assistant.knowledgeBaseIds + library.id else assistant.knowledgeBaseIds - library.id))
+                                    })
+                                })
+                            }
+                        }
+                    }
                     3 -> {
                         if (skills.isEmpty()) {
                             ExtensionEmptyState(
