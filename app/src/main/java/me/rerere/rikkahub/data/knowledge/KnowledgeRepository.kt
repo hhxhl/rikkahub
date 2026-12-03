@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import android.util.Log
+import me.rerere.rikkahub.data.model.KnowledgeTask
 
 class KnowledgeRepository(
     private val store: KnowledgeStore,
@@ -67,16 +68,16 @@ class KnowledgeRepository(
         }, name)
     }
 
-    suspend fun search(library: String, query: String, mode: KnowledgeSearchMode = KnowledgeSearchMode.HYBRID, limit: Int = 3, minCosine: Double = 0.65): List<KnowledgeHit> {
-        return search(setOf(library), query, mode, limit, minCosine)
+    suspend fun search(library: String, query: String, mode: KnowledgeSearchMode = KnowledgeSearchMode.HYBRID, limit: Int = 3, minCosine: Double = 0.65, task: KnowledgeTask = KnowledgeTask.SEARCH): List<KnowledgeHit> {
+        return search(setOf(library), query, mode, limit, minCosine, task)
     }
 
-    suspend fun search(libraries: Set<String>, query: String, mode: KnowledgeSearchMode, limit: Int, minCosine: Double): List<KnowledgeHit> {
+    suspend fun search(libraries: Set<String>, query: String, mode: KnowledgeSearchMode, limit: Int, minCosine: Double, task: KnowledgeTask = KnowledgeTask.SEARCH): List<KnowledgeHit> {
         if (query.isBlank() || libraries.isEmpty()) return emptyList()
         val started = android.os.SystemClock.elapsedRealtime()
         val model = if (mode == KnowledgeSearchMode.KEYWORD) null else selected()
         val vector = try {
-            model?.let { runtime.embed(it.path, if (it.gemma) "task: search result | query: ${query.trim()}" else query) }?.also {
+            model?.let { runtime.embed(it.path, if (it.gemma) task.formatQuery(query) else query) }?.also {
                 check(selected() == model) { "Embedding model changed during search" }
             }
         } catch (e: CancellationException) {
@@ -89,7 +90,7 @@ class KnowledgeRepository(
         val sqlStart = android.os.SystemClock.elapsedRealtime()
         return store.search(libraries, query, model?.identity, vector, mode, limit, minCosine).also {
             val end = android.os.SystemClock.elapsedRealtime()
-            Log.i("KnowledgeRepository", "perf: mode=$mode hits=${it.size} vectorMs=${sqlStart-started} sqliteMs=${end-sqlStart} totalMs=${end-started} threshold=$minCosine")
+            Log.i("KnowledgeRepository", "perf: mode=$mode task=${task.name} hits=${it.size} vectorMs=${sqlStart-started} sqliteMs=${end-sqlStart} totalMs=${end-started} threshold=$minCosine")
         }
     }
 

@@ -172,6 +172,7 @@ class ChatRequestFactory(
                 assistant.knowledgeBaseIds, user.toText(),
                 me.rerere.rikkahub.data.knowledge.KnowledgeSearchMode.valueOf(assistant.knowledgeSearchMode.name),
                 assistant.knowledgeTopK.coerceIn(1, 100), assistant.knowledgeMinCosine.toDouble().coerceIn(0.0, 1.0),
+                task = assistant.knowledgeTask,
             )
             val snapshot = buildKnowledgeSnapshot(hits.map { it.text }, budget)
             Log.i(TAG, "knowledge: hits=${hits.size} budget=$budget injected=${knowledgeTokens(snapshot)}")

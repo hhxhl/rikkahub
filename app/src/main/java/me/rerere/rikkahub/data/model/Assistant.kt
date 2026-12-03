@@ -56,9 +56,20 @@ data class Assistant(
     val knowledgeMaxTokens: Int = 256,
     val knowledgeTopK: Int = 3,
     val knowledgeMinCosine: Float = 0.65f,
+    val knowledgeTask: KnowledgeTask = KnowledgeTask.SEARCH,
     val knowledgeSearchMode: KnowledgeRetrievalMode = KnowledgeRetrievalMode.SEMANTIC,
     val defaultMusicApp: String = "", // App label or package; empty uses system media target
 )
+
+@Serializable
+enum class KnowledgeTask(val prefix: String, val label: String) {
+    SEARCH("search result", "通用检索"),
+    QUESTION_ANSWERING("question answering", "问答检索"),
+    FACT_CHECKING("fact checking", "事实核查"),
+    CODE_RETRIEVAL("code retrieval", "代码检索");
+
+    fun formatQuery(query: String) = "task: $prefix | query: ${query.trim()}"
+}
 
 @Serializable
 enum class KnowledgeRetrievalMode { KEYWORD, SEMANTIC, HYBRID }

@@ -204,6 +204,17 @@ fun AssistantExtensionsPage(id: String) {
                                     })
                                 }
                             }
+                            if (assistant.knowledgeSearchMode != KnowledgeRetrievalMode.KEYWORD) {
+                                item {
+                                    Text("Embedding 检索任务", style = MaterialTheme.typography.titleMedium)
+                                    Text("仅 EmbeddingGemma 使用任务前缀，无需重建索引。")
+                                    me.rerere.rikkahub.data.model.KnowledgeTask.entries.forEach { task ->
+                                        ListItem(headlineContent = { Text(task.label) }, trailingContent = {
+                                            RadioButton(selected = assistant.knowledgeTask == task, onClick = { vm.update(assistant.copy(knowledgeTask = task)) })
+                                        })
+                                    }
+                                }
+                            }
                             items(libraries, key = { it.id }) { library ->
                                 ListItem(headlineContent = { Text(library.name) }, trailingContent = {
                                     Checkbox(checked = library.id in assistant.knowledgeBaseIds, onCheckedChange = { checked ->
