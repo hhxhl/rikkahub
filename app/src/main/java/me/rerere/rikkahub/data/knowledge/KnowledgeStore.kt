@@ -16,7 +16,7 @@ data class KnowledgeHit(val documentId: String, val ordinal: Int, val text: Stri
 
 internal data class IndexedChunk(val text: String, val vector: FloatArray?)
 
-class KnowledgeStore(context: Context) : SQLiteOpenHelper(context, "local_knowledge.db", null, 1) {
+class KnowledgeStore(context: Context, databaseName: String? = "local_knowledge.db") : SQLiteOpenHelper(context, databaseName, null, 1) {
     override fun onConfigure(db: SQLiteDatabase) {
         db.setForeignKeyConstraintsEnabled(true)
     }
@@ -36,6 +36,7 @@ class KnowledgeStore(context: Context) : SQLiteOpenHelper(context, "local_knowle
     internal suspend fun replace(library: String, document: String, body: String, model: String?, chunks: List<IndexedChunk>) = withContext(Dispatchers.IO) {
         require(library.isNotBlank() && document.isNotBlank())
         require(chunks.all { (it.vector != null) == (model != null) })
+        require(chunks.mapNotNull { it.vector?.size }.distinct().size <= 1)
         val db = writableDatabase
         db.beginTransaction()
         try {
@@ -53,6 +54,20 @@ class KnowledgeStore(context: Context) : SQLiteOpenHelper(context, "local_knowle
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
+    }
+
+    internal suspend fun cachedVectors(document: String, model: String): Map<String, FloatArray> = withContext(Dispatchers.IO) {
+        val result = mutableMapOf<String, FloatArray>()
+        readableDatabase.rawQuery(
+            "SELECT c.body,c.vector FROM chunks c JOIN documents d ON c.document=d.id WHERE d.id=? AND d.model=? AND c.vector IS NOT NULL",
+            arrayOf(document, model),
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                coroutineContext.ensureActive()
+                result[cursor.getString(0)] = decodeVector(cursor.getBlob(1))
+            }
+        }
+        result
     }
 
     suspend fun delete(document: String): Unit = withContext(Dispatchers.IO) {
@@ -88,8 +103,9 @@ class KnowledgeStore(context: Context) : SQLiteOpenHelper(context, "local_knowle
                 val lexical = if (keyword) lexicalTerms(body).toSet().count { it in termSet }.toDouble() / terms.size else 0.0
                 val similarity = if (semantic && cursor.getString(4) == model && !cursor.isNull(3)) {
                     val stored = decodeVector(cursor.getBlob(3))
-                    if (stored.size == vector!!.size) cosine(stored, vector) else 0.0
-                } else 0.0
+                    val queryVector = checkNotNull(vector)
+                    if (stored.size == queryVector.size) cosine(stored, queryVector) else -1.0
+                } else -1.0
                 val relevant = semantic && similarity >= minCosine
                 if (lexical <= 0 && !relevant) continue
                 val score = when {

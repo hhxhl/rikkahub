@@ -21,7 +21,7 @@ internal fun chunkText(text: String, size: Int = 480, overlap: Int = 64): List<S
 
 internal fun lexicalTerms(text: String): List<String> {
     val result = mutableListOf<String>()
-    val pattern = Regex("[\\p{IsHan}]+|[\\p{L}\\p{N}_]+")
+    val pattern = Regex("[\\p{IsHan}]+|[\\p{L}\\p{N}_&&[^\\p{IsHan}]]+")
     for (match in pattern.findAll(text.lowercase(Locale.ROOT))) {
         val word = match.value
         val points = word.codePoints().toArray()

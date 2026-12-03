@@ -9,6 +9,10 @@ import me.rerere.locallm.LocalRuntimePreferences
 import me.rerere.locallm.litert.LiteRtEmbeddingRuntime
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import java.io.File
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CancellationException
+import android.util.Log
 
 class KnowledgeRepository(
     private val store: KnowledgeStore,
@@ -16,6 +20,7 @@ class KnowledgeRepository(
     private val prefs: LocalRuntimePreferences,
     private val runtime: LiteRtEmbeddingRuntime,
 ) {
+    private val mutations = Mutex()
     private data class ModelFile(val path: String, val identity: String)
     private suspend fun selected(): ModelFile? = withContext(Dispatchers.IO) {
         val config = settings.awaitLoaded()
@@ -30,11 +35,21 @@ class KnowledgeRepository(
         ModelFile(file.path, "raw-v1:${file.path}:${file.length()}:${file.lastModified()}")
     }
 
-    suspend fun index(library: String, document: String, text: String, semantic: Boolean = true) {
+    suspend fun index(library: String, document: String, text: String, semantic: Boolean = true) = mutations.withLock {
+        indexLocked(library, document, text, semantic)
+    }
+
+    private suspend fun indexLocked(library: String, document: String, text: String, semantic: Boolean) {
         val chunks = withContext(Dispatchers.Default) { chunkText(text) }
         val model = if (semantic) checkNotNull(selected()) { "No local embedding model selected" } else null
         val vectors = model?.let { m ->
-            chunks.chunked(8).flatMap { batch -> runtime.embedBatch(m.path, batch) }
+            val cached = store.cachedVectors(document, m.identity).toMutableMap()
+            val missing = chunks.distinct().filterNot { it in cached }
+            for (batch in missing.chunked(8)) {
+                val generated = runtime.embedBatch(m.path, batch)
+                batch.zip(generated).forEach { (text, vector) -> cached[text] = vector }
+            }
+            chunks.map { checkNotNull(cached[it]) }
         }
         check(model == null || selected() == model) { "Embedding model changed during indexing" }
         store.replace(library, document, text, model?.identity, chunks.mapIndexed { i, chunk ->
@@ -45,15 +60,24 @@ class KnowledgeRepository(
     suspend fun search(library: String, query: String, mode: KnowledgeSearchMode = KnowledgeSearchMode.HYBRID, limit: Int = 3, minCosine: Double = 0.5): List<KnowledgeHit> {
         if (query.isBlank()) return emptyList()
         val model = if (mode == KnowledgeSearchMode.KEYWORD) null else selected()
-        val vector = model?.let { runtime.embed(it.path, query) }
-        check(model == null || selected() == model) { "Embedding model changed during search" }
+        val vector = try {
+            model?.let { runtime.embed(it.path, query) }?.also {
+                check(selected() == model) { "Embedding model changed during search" }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (mode != KnowledgeSearchMode.HYBRID) throw e
+            Log.w("KnowledgeRepository", "Semantic retrieval unavailable; using keywords", e)
+            null
+        }
         return store.search(library, query, model?.identity, vector, mode, limit, minCosine)
     }
 
-    suspend fun reindex(library: String, document: String) {
+    suspend fun reindex(library: String, document: String) = mutations.withLock {
         val text = checkNotNull(store.original(document)) { "Document not found" }
-        index(library, document, text)
+        indexLocked(library, document, text, true)
     }
 
-    suspend fun delete(document: String) = store.delete(document)
+    suspend fun delete(document: String) = mutations.withLock { store.delete(document) }
 }
