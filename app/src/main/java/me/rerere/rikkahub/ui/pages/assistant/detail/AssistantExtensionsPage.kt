@@ -183,6 +183,17 @@ fun AssistantExtensionsPage(id: String) {
                     4 -> {
                         LazyColumn(contentPadding = listPadding) {
                             item { TextButton(onClick = { navController.navigate(Screen.Knowledge) }) { Text("管理知识库") } }
+                            item { Text("关联知识库", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 12.dp)) }
+                            items(libraries, key = { it.id }) { library ->
+                                ListItem(headlineContent = { Text(library.name) }, trailingContent = {
+                                    Checkbox(checked = library.id in assistant.knowledgeBaseIds, onCheckedChange = { checked ->
+                                        vm.update(assistant.copy(knowledgeBaseIds = if (checked) assistant.knowledgeBaseIds + library.id else assistant.knowledgeBaseIds - library.id))
+                                    })
+                                })
+                            }
+                            if (libraries.isEmpty()) {
+                                item { Text("暂无知识库，请先创建。", modifier = Modifier.padding(vertical = 8.dp)) }
+                            }
                             item {
                                 Text("检索设置", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 12.dp))
                                 ListItem(headlineContent = { Text("最大注入 Token") }, supportingContent = { Text("所有关联知识库共享上限") }, trailingContent = {
@@ -191,9 +202,12 @@ fun AssistantExtensionsPage(id: String) {
                                 ListItem(headlineContent = { Text("最大检索分块数") }, trailingContent = {
                                     TextButton(onClick = { settingValue = assistant.knowledgeTopK.toString(); editSetting = "最大检索分块数" }) { Text(assistant.knowledgeTopK.toString()) }
                                 })
-                                ListItem(headlineContent = { Text("语义相似度阈值") }, trailingContent = {
-                                    TextButton(onClick = { settingValue = assistant.knowledgeMinCosine.toString(); editSetting = "语义相似度阈值" }) { Text(assistant.knowledgeMinCosine.toString()) }
-                                })
+                                if (assistant.knowledgeSearchMode != KnowledgeRetrievalMode.KEYWORD) {
+                                    ListItem(headlineContent = { Text("语义相似度阈值") }, trailingContent = {
+                                        TextButton(onClick = { settingValue = assistant.knowledgeMinCosine.toString(); editSetting = "语义相似度阈值" }) { Text(assistant.knowledgeMinCosine.toString()) }
+                                    })
+                                }
+                                Text("检索方式", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp))
                                 KnowledgeRetrievalMode.entries.forEach { mode ->
                                     ListItem(headlineContent = { Text(when (mode) {
                                         KnowledgeRetrievalMode.KEYWORD -> "关键词"
@@ -206,8 +220,8 @@ fun AssistantExtensionsPage(id: String) {
                             }
                             if (assistant.knowledgeSearchMode != KnowledgeRetrievalMode.KEYWORD) {
                                 item {
-                                    Text("Embedding 检索任务", style = MaterialTheme.typography.titleMedium)
-                                    Text("仅 EmbeddingGemma 使用任务前缀，无需重建索引。")
+                                    Text("Embedding 检索任务", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 20.dp, bottom = 8.dp))
+                                    Text("仅 EmbeddingGemma 使用任务前缀，无需重建索引。", modifier = Modifier.padding(bottom = 8.dp))
                                     me.rerere.rikkahub.data.model.KnowledgeTask.entries.forEach { task ->
                                         ListItem(headlineContent = { Text(task.label) }, trailingContent = {
                                             RadioButton(selected = assistant.knowledgeTask == task, onClick = { vm.update(assistant.copy(knowledgeTask = task)) })
@@ -215,13 +229,7 @@ fun AssistantExtensionsPage(id: String) {
                                     }
                                 }
                             }
-                            items(libraries, key = { it.id }) { library ->
-                                ListItem(headlineContent = { Text(library.name) }, trailingContent = {
-                                    Checkbox(checked = library.id in assistant.knowledgeBaseIds, onCheckedChange = { checked ->
-                                        vm.update(assistant.copy(knowledgeBaseIds = if (checked) assistant.knowledgeBaseIds + library.id else assistant.knowledgeBaseIds - library.id))
-                                    })
-                                })
-                            }
+
                         }
                     }
                     3 -> {

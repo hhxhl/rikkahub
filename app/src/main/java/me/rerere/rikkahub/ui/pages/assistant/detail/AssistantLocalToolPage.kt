@@ -9,6 +9,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -407,10 +408,15 @@ private fun AssistantLocalToolContent(
                     Column {
                         Text(stringResource(R.string.media_control_tool_desc))
                         if (LocalToolOption.MediaControl in assistant.localTools) {
+                            Text(
+                                text = stringResource(R.string.media_control_default_app),
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(top = 12.dp, bottom = 6.dp),
+                            )
                             OutlinedTextField(
                                 value = assistant.defaultMusicApp,
                                 onValueChange = { onUpdate(assistant.copy(defaultMusicApp = it)) },
-                                label = { Text(stringResource(R.string.media_control_default_app)) },
+                                modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                             )
                         }
