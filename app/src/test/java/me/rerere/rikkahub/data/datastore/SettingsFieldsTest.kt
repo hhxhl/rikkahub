@@ -75,6 +75,7 @@ class SettingsFieldsTest {
         assertEquals(DEFAULT_SYSTEM_TTS_ID, settings.selectedTTSProviderId)
         assertEquals(null, settings.selectedASRProviderId)
         assertEquals(null, settings.memoryModelId)
+        assertEquals(null, settings.embeddingModelId)
         assertEquals(true, settings.dynamicColor)
         assertEquals(8080, settings.webServerPort)
     }
@@ -94,6 +95,14 @@ class SettingsFieldsTest {
 
         assertFalse(SettingsStore.SELECTED_ASR_PROVIDER in preferences)
         assertEquals(null, preferences.toSettings().selectedASRProviderId)
+    }
+
+    @Test
+    fun `clearing the embedding model removes its key`() {
+        val preferences = mutablePreferencesOf().apply { putSettings(SAMPLE) }
+        preferences.putSettings(SAMPLE.copy(embeddingModelId = null), persisted = SAMPLE)
+        assertFalse(SettingsStore.EMBEDDING_MODEL in preferences)
+        assertEquals(null, preferences.toSettings().embeddingModelId)
     }
 
     @Test
@@ -122,6 +131,7 @@ private val SAMPLE = Settings(
     favoriteModels = listOf(id(30)),
     chatModelId = id(1),
     fastModelId = id(2),
+    embeddingModelId = id(32),
     fastModelReasoningLevel = ReasoningLevel.LOW,
     memoryModelId = id(6),
     memoryModelReasoningLevel = ReasoningLevel.HIGH,
@@ -180,6 +190,7 @@ private val STORED_KEYS = setOf(
     "favorite_models",
     "chat_model",
     "fast_model",
+    "embedding_model",
     "fast_model_reasoning_level",
     "memory_model",
     "memory_model_reasoning_level",
