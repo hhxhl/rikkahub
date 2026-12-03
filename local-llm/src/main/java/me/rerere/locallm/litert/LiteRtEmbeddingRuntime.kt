@@ -141,9 +141,11 @@ class LiteRtEmbeddingRuntime(
             delay(idleTimeoutMs)
             mutex.withLock {
                 if (epoch == idleEpoch) {
+                    val before = Debug.getPss()
+                    val start = SystemClock.elapsedRealtime()
                     disposeLocked()
                     idleJob = null
-                    Log.i(TAG, "perf: embeddingIdleReleased")
+                    Log.i(TAG, "perf: embeddingIdleReleased releaseMs=${SystemClock.elapsedRealtime() - start} processPssBeforeKb=$before processPssAfterKb=${Debug.getPss()}")
                 }
             }
         }

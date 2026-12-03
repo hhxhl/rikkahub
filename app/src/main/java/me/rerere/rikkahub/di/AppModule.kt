@@ -29,6 +29,9 @@ val appModule = module {
     single { me.rerere.locallm.litert.LiteRtEmbeddingRuntime(get<AppScope>()) }
     single { me.rerere.locallm.litert.LiteRtPreloader(get(), get()) }
 
+    single { me.rerere.rikkahub.data.knowledge.KnowledgeStore(get()) }
+    single { me.rerere.rikkahub.data.knowledge.KnowledgeRepository(get(), get(), get(), get()) }
+
     single<Json> { JsonInstant }
 
     single {
