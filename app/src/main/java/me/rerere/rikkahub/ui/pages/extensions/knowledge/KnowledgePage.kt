@@ -39,7 +39,7 @@ fun KnowledgePage() {
     val busy = pageBusy || task?.running == true
     var status by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
-    var task by remember { mutableStateOf(me.rerere.rikkahub.data.model.KnowledgeTask.SEARCH) }
+    var retrievalTask by remember { mutableStateOf(me.rerere.rikkahub.data.model.KnowledgeTask.SEARCH) }
     var mode by remember { mutableStateOf(KnowledgeSearchMode.HYBRID) }
     var hits by remember { mutableStateOf(emptyList<KnowledgeHit>()) }
     var confirm by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -157,8 +157,8 @@ fun KnowledgePage() {
                     me.rerere.rikkahub.data.model.KnowledgeTask.entries.chunked(2).forEach { tasks ->
                         Row {
                             tasks.forEach { item ->
-                                TextButton(enabled = !busy, onClick = { task = item; hits = emptyList() }) {
-                                    Text((if (task == item) "✓ " else "") + item.label)
+                                TextButton(enabled = !busy, onClick = { retrievalTask = item; hits = emptyList() }) {
+                                    Text((if (retrievalTask == item) "✓ " else "") + item.label)
                                 }
                             }
                         }
@@ -166,7 +166,7 @@ fun KnowledgePage() {
                 }
                 Button(enabled = !busy && query.isNotBlank(), onClick = { run {
                     val start = android.os.SystemClock.elapsedRealtime()
-                    hits = repo.search(checkNotNull(library), query, mode, task = task)
+                    hits = repo.search(checkNotNull(library), query, mode, task = retrievalTask)
                     status = "命中 ${hits.size} 块 · ${android.os.SystemClock.elapsedRealtime() - start} ms"
                 } }) { Text("检索") }
                 hits.forEach { hit ->
