@@ -23,6 +23,8 @@ import java.util.UUID
 @Composable
 fun KnowledgePage() {
     val repo = koinInject<KnowledgeRepository>()
+    val tasks = koinInject<KnowledgeIndexTasks>()
+    val task by tasks.status.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var libraries by remember { mutableStateOf(emptyList<KnowledgeLibrary>()) }
@@ -33,7 +35,8 @@ fun KnowledgePage() {
     var name by remember { mutableStateOf("") }
     var body by remember { mutableStateOf("") }
     var semantic by remember { mutableStateOf(true) }
-    var busy by remember { mutableStateOf(false) }
+    var pageBusy by remember { mutableStateOf(false) }
+    val busy = pageBusy || task?.running == true
     var status by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(KnowledgeSearchMode.HYBRID) }
@@ -46,13 +49,13 @@ fun KnowledgePage() {
     }
     fun run(action: suspend () -> Unit) {
         if (busy) return
-        busy = true
+        pageBusy = true
         status = ""
         scope.launch {
             try { action(); refresh() }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { status = e.message ?: "操作失败" }
-            finally { busy = false }
+            finally { pageBusy = false }
         }
     }
     fun clearEditor() { docId = null; name = ""; body = ""; semantic = true }
@@ -76,10 +79,21 @@ fun KnowledgePage() {
             body = imported
         }
     }
-    LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(Unit, task?.running, task?.document) { refresh() }
     Scaffold(topBar = { TopAppBar(title = { Text("知识库") }, navigationIcon = { BackButton() }) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            task?.let { current ->
+                Text(current.name + " · " + when {
+                    current.running -> "向量化 ${current.done} / ${current.total}"
+                    current.error != null -> current.error
+                    else -> "索引完成"
+                })
+                if (!current.running) Row {
+                    if (current.error != null) TextButton(enabled = !busy, onClick = { tasks.retry() }) { Text("重试") }
+                    TextButton(onClick = { tasks.dismiss() }) { Text("关闭") }
+                }
+            }
             if (status.isNotBlank()) Text(status)
             Text("全局知识库", style = MaterialTheme.typography.titleMedium)
             libraries.forEach { item ->
@@ -117,11 +131,14 @@ fun KnowledgePage() {
                 OutlinedTextField(name, { name = it }, label = { Text("文档名称") }, enabled = !busy, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(body, { body = it }, label = { Text("正文") }, enabled = !busy, minLines = 4, maxLines = 10, modifier = Modifier.fillMaxWidth())
                 Row { Checkbox(semantic, { semantic = it }, enabled = !busy); Text("建立语义索引") }
-                Button(enabled = !busy && name.isNotBlank() && body.isNotBlank(), onClick = { run {
+                Button(enabled = !busy && name.isNotBlank() && body.isNotBlank(), onClick = {
                     val id = docId ?: UUID.randomUUID().toString()
-                    repo.index(checkNotNull(library), id, body, semantic, name) { done, total -> status = "向量化 $done / $total" }
-                    docId = id; status = "索引完成"
-                } }) { Text("保存并建立索引") }
+                    if (tasks.submit(KnowledgeIndexRequest(checkNotNull(library), id, name, body, semantic))) {
+                        docId = id
+                        status = ""
+                        hits = emptyList()
+                    }
+                }) { Text("保存并建立索引") }
                 HorizontalDivider()
                 Text("检索测试", style = MaterialTheme.typography.titleMedium)
                 OutlinedTextField(query, { query = it }, label = { Text("问题") }, enabled = !busy, modifier = Modifier.fillMaxWidth())
