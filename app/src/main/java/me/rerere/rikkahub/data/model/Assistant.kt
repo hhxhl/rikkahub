@@ -53,8 +53,15 @@ data class Assistant(
     val timeReminderIntervalMinutes: Int = 60, // 时间提醒间隔（分钟，至少 1 分钟）
     val allowConversationSystemPrompt: Boolean = false, // 允许对话单独重写 system prompt
     val knowledgeBaseIds: Set<String> = emptySet(),
+    val knowledgeMaxTokens: Int = 256,
+    val knowledgeTopK: Int = 3,
+    val knowledgeMinCosine: Float = 0.65f,
+    val knowledgeSearchMode: KnowledgeRetrievalMode = KnowledgeRetrievalMode.SEMANTIC,
     val defaultMusicApp: String = "", // App label or package; empty uses system media target
 )
+
+@Serializable
+enum class KnowledgeRetrievalMode { KEYWORD, SEMANTIC, HYBRID }
 
 @Serializable
 data class QuickMessage(

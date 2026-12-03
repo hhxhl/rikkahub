@@ -21,6 +21,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import me.rerere.rikkahub.data.model.KnowledgeRetrievalMode
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.TextButton
 import me.rerere.rikkahub.data.knowledge.KnowledgeLibrary
@@ -65,6 +69,8 @@ fun AssistantExtensionsPage(id: String) {
     val knowledge = koinInject<KnowledgeRepository>()
     var libraries by remember { mutableStateOf(emptyList<KnowledgeLibrary>()) }
     LaunchedEffect(pagerState.currentPage) { if (pagerState.currentPage == 4) libraries = knowledge.libraries() }
+    var editSetting by remember { mutableStateOf<String?>(null) }
+    var settingValue by remember { mutableStateOf("") }
     val listPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
     // 页面背景比 sheet 深，列表项用更亮的容器色才分得开
     val listColors = ListItemDefaults.segmentedColors(
@@ -177,6 +183,27 @@ fun AssistantExtensionsPage(id: String) {
                     4 -> {
                         LazyColumn(contentPadding = listPadding) {
                             item { TextButton(onClick = { navController.navigate(Screen.Knowledge) }) { Text("管理知识库") } }
+                            item {
+                                Text("检索设置", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(vertical = 12.dp))
+                                ListItem(headlineContent = { Text("最大注入 Token") }, supportingContent = { Text("所有关联知识库共享上限") }, trailingContent = {
+                                    TextButton(onClick = { settingValue = assistant.knowledgeMaxTokens.toString(); editSetting = "最大注入 Token" }) { Text(assistant.knowledgeMaxTokens.toString()) }
+                                })
+                                ListItem(headlineContent = { Text("最大检索分块数") }, trailingContent = {
+                                    TextButton(onClick = { settingValue = assistant.knowledgeTopK.toString(); editSetting = "最大检索分块数" }) { Text(assistant.knowledgeTopK.toString()) }
+                                })
+                                ListItem(headlineContent = { Text("语义相似度阈值") }, trailingContent = {
+                                    TextButton(onClick = { settingValue = assistant.knowledgeMinCosine.toString(); editSetting = "语义相似度阈值" }) { Text(assistant.knowledgeMinCosine.toString()) }
+                                })
+                                KnowledgeRetrievalMode.entries.forEach { mode ->
+                                    ListItem(headlineContent = { Text(when (mode) {
+                                        KnowledgeRetrievalMode.KEYWORD -> "关键词"
+                                        KnowledgeRetrievalMode.SEMANTIC -> "语义"
+                                        KnowledgeRetrievalMode.HYBRID -> "混合"
+                                    }) }, trailingContent = {
+                                        RadioButton(selected = assistant.knowledgeSearchMode == mode, onClick = { vm.update(assistant.copy(knowledgeSearchMode = mode)) })
+                                    })
+                                }
+                            }
                             items(libraries, key = { it.id }) { library ->
                                 ListItem(headlineContent = { Text(library.name) }, trailingContent = {
                                     Checkbox(checked = library.id in assistant.knowledgeBaseIds, onCheckedChange = { checked ->
@@ -213,4 +240,26 @@ fun AssistantExtensionsPage(id: String) {
             }
         }
     }
+    editSetting?.let { field ->
+        val valid = when (field) {
+            "最大注入 Token" -> settingValue.toIntOrNull()?.let { it in 0..32768 } == true
+            "最大检索分块数" -> settingValue.toIntOrNull()?.let { it in 1..100 } == true
+            else -> settingValue.toFloatOrNull()?.let { it.isFinite() && it in 0f..1f } == true
+        }
+        AlertDialog(
+            onDismissRequest = { editSetting = null },
+            title = { Text(field) },
+            text = { OutlinedTextField(settingValue, { settingValue = it }, singleLine = true, isError = !valid) },
+            confirmButton = { TextButton(enabled = valid, onClick = {
+                vm.update(when (field) {
+                    "最大注入 Token" -> assistant.copy(knowledgeMaxTokens = settingValue.toInt())
+                    "最大检索分块数" -> assistant.copy(knowledgeTopK = settingValue.toInt())
+                    else -> assistant.copy(knowledgeMinCosine = settingValue.toFloat())
+                })
+                editSetting = null
+            }) { Text("保存") } },
+            dismissButton = { TextButton(onClick = { editSetting = null }) { Text("取消") } }
+        )
+    }
+
 }
