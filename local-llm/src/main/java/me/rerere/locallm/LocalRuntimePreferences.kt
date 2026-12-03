@@ -164,6 +164,27 @@ class LocalRuntimePreferences(private val context: Context) {
         modelAcceleratorsFlow(runtime).first()[fileName]
             ?.takeIf { it == "CPU" || it == "GPU" || it == "NPU" } ?: "GPU"
 
+    /** Move the former global embedding preference to the selected model once.
+     *  Never overwrite an explicit model-level setting, including one set during startup. */
+    suspend fun migrateLegacyEmbeddingBackend(fileName: String?, accelerator: String) {
+        require(accelerator == "CPU" || accelerator == "GPU")
+        val migratedKey = booleanPreferencesKey("embedding_backend_per_model_migrated")
+        if (context.localRuntimeDataStore.data.first()[migratedKey] == true) return
+        context.localRuntimeDataStore.edit { prefs ->
+            if (prefs[migratedKey] != true) {
+                val key = modelAcceleratorsKey(LocalRuntime.LiteRT)
+                val models = decodeInstalledMap(prefs[key]).toMutableMap()
+                if (fileName != null && fileName !in models) {
+                    models[fileName] = accelerator
+                    prefs[key] = json.encodeToString(
+                        MapSerializer(String.serializer(), String.serializer()), models,
+                    )
+                }
+                prefs[migratedKey] = true
+            }
+        }
+    }
+
     suspend fun setModelAccelerator(runtime: LocalRuntime, fileName: String, accelerator: String) {
         require(accelerator == "CPU" || accelerator == "GPU" || accelerator == "NPU") {
             "Unsupported LiteRT backend: $accelerator"

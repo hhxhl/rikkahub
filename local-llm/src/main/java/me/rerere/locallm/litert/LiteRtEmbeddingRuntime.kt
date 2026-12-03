@@ -23,7 +23,14 @@ import java.io.File
  * Independent, text-only embedding runtime. Never owns or modifies the generation
  * engine or its Conversation. The owner must call unload when disposing its scope.
  */
-enum class EmbeddingBackend { CPU, GPU }
+enum class EmbeddingBackend {
+    CPU, GPU;
+
+    companion object {
+        /** Embedding supports only CPU/GPU; unconfigured files default to CPU. */
+        fun fromStored(value: String?): EmbeddingBackend = if (value == "GPU") GPU else CPU
+    }
+}
 
 class LiteRtEmbeddingRuntime(
     private val scope: CoroutineScope,

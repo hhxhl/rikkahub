@@ -6,6 +6,7 @@ import me.rerere.rikkahub.AppScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.collect
 import me.rerere.locallm.litert.EmbeddingBackend
 import me.rerere.rikkahub.data.datastore.Settings
@@ -31,22 +32,33 @@ class KnowledgeRepository(
 ) {
     private val mutations = Mutex()
     private data class ModelFile(val path: String, val identity: String, val gemma: Boolean, val backend: EmbeddingBackend)
-    private suspend fun selected(): ModelFile? = withContext(Dispatchers.IO) {
-        resolve(settings.awaitLoaded(), prefs.installedModels(LocalRuntime.LiteRT))
+    private fun selectedModel(config: Settings, enabledOnly: Boolean = true) =
+        config.providers.filterIsInstance<ProviderSetting.LiteRtLocal>()
+            .filter { !enabledOnly || it.enabled }.flatMap { it.models }
+            .firstOrNull { it.id == config.embeddingModelId && it.type == ModelType.EMBEDDING }
+
+    private suspend fun migrateBackend(config: Settings) {
+        prefs.migrateLegacyEmbeddingBackend(
+            selectedModel(config, enabledOnly = false)?.modelId, config.embeddingBackend.name,
+        )
     }
 
-    private fun resolve(config: Settings, installed: Map<String, String>): ModelFile? {
-        val id = config.embeddingModelId ?: return null
-        val model = config.providers.filterIsInstance<ProviderSetting.LiteRtLocal>()
-            .filter { it.enabled }.flatMap { it.models }.firstOrNull { it.id == id && it.type == ModelType.EMBEDDING }
-            ?: return null
+    private suspend fun selected(): ModelFile? = withContext(Dispatchers.IO) {
+        val config = settings.awaitLoaded()
+        migrateBackend(config)
+        resolve(config, prefs.installedModels(LocalRuntime.LiteRT),
+            prefs.modelAcceleratorsFlow(LocalRuntime.LiteRT).first())
+    }
+
+    private fun resolve(config: Settings, installed: Map<String, String>, accelerators: Map<String, String>): ModelFile? {
+        val model = selectedModel(config) ?: return null
         val path = installed[model.modelId] ?: return null
         val file = File(path).canonicalFile
         if (!file.isFile || !file.canRead()) return null
         // Version by file identity; replacing a model invalidates its old vectors.
         val gemma = model.modelId.contains("embeddinggemma", ignoreCase = true) || file.name.contains("embeddinggemma", ignoreCase = true)
         val version = if (gemma) "gemma-search-v3" else "raw-v3"
-        return ModelFile(file.path, "$version:${file.path}:${file.length()}:${file.lastModified()}", gemma, config.embeddingBackend)
+        return ModelFile(file.path, "$version:${file.path}:${file.length()}:${file.lastModified()}", gemma, EmbeddingBackend.fromStored(accelerators[model.modelId]))
     }
 
     fun preloadForChat(scope: AppScope) {
@@ -69,8 +81,13 @@ class KnowledgeRepository(
     }
 
     suspend fun observeSelection() = withContext(Dispatchers.IO) {
-        combine(settings.settingsFlow.filter { !it.init }, prefs.installedModelsFlow(LocalRuntime.LiteRT)) { config, installed ->
-            resolve(config, installed)
+        migrateBackend(settings.awaitLoaded())
+        combine(
+            settings.settingsFlow.filter { !it.init },
+            prefs.installedModelsFlow(LocalRuntime.LiteRT),
+            prefs.modelAcceleratorsFlow(LocalRuntime.LiteRT),
+        ) { config, installed, accelerators ->
+            resolve(config, installed, accelerators)
         }.distinctUntilChanged().collect { model ->
             try {
                 invalidateSelection()

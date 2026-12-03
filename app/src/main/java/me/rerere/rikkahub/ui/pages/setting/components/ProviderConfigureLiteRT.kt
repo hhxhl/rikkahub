@@ -49,11 +49,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.locallm.LocalRuntime
 import me.rerere.locallm.LocalRuntimePreferences
 import me.rerere.locallm.ModelInstall
+import me.rerere.locallm.litert.EmbeddingBackend
 import me.rerere.locallm.litert.LiteRtCatalog
 import me.rerere.locallm.litert.LiteRtModelMetadata
 import me.rerere.locallm.litert.LiteRtRuntime
@@ -579,7 +581,27 @@ fun ProviderConfigureLiteRT(
                     ) { Text("移除") }
                 }
                 if (model.type == me.rerere.ai.provider.ModelType.EMBEDDING) {
-                    Text("Embedding · CPU", style = MaterialTheme.typography.bodySmall)
+                    val backend = EmbeddingBackend.fromStored(modelAccelerators[model.modelId])
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("推理后端", style = MaterialTheme.typography.bodySmall)
+                        EmbeddingBackend.entries.forEach { choice ->
+                            FilterChip(
+                                selected = backend == choice,
+                                onClick = {
+                                    submit(LiteRtConfigSection.MODELS) {
+                                        prefs.setModelAccelerator(LocalRuntime.LiteRT, model.modelId, choice.name)
+                                        embeddingRuntime.unload()
+                                        toaster.show("已设置 ${choice.name}，下次加载生效", type = ToastType.Success)
+                                    }
+                                },
+                                label = { Text(choice.name) },
+                                enabled = !busy && model.modelId in installed,
+                            )
+                        }
+                    }
                     var testText by remember(model.id) { mutableStateOf("如何远程访问家庭网络？") }
                     OutlinedTextField(value = testText, onValueChange = { testText = it }, label = { Text("测试文本") }, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -587,7 +609,10 @@ fun ProviderConfigureLiteRT(
                             submit(LiteRtConfigSection.MODELS) {
                                 val path = checkNotNull(installed[model.modelId])
                                 val start = android.os.SystemClock.elapsedRealtime()
-                                val vector = embeddingRuntime.embed(path, testText)
+                                val selectedBackend = EmbeddingBackend.fromStored(
+                                    prefs.modelAcceleratorsFlow(LocalRuntime.LiteRT).first()[model.modelId],
+                                )
+                                val vector = embeddingRuntime.embed(path, testText, backend = selectedBackend)
                                 status = "向量维度：${vector.size}；总耗时：${android.os.SystemClock.elapsedRealtime() - start} ms"
                             }
                         }) { Text("测试向量化") }
