@@ -64,7 +64,7 @@ class KnowledgeStore(context: Context, databaseName: String? = "local_knowledge.
                     put("document", document); put("ordinal", index); put("body", chunk.text)
                     chunk.vector?.let { put("vector", encodeVector(it)) }
                 })
-                db.execSQL("INSERT INTO chunk_fts(docid,terms) VALUES (?,?)", arrayOf(id, lexicalTerms(chunk.text).joinToString(" ")))
+                db.execSQL("INSERT INTO chunk_fts(docid,terms) VALUES (?,?)", arrayOf<Any>(id, lexicalTerms(chunk.text).joinToString(" ")))
             }
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
