@@ -3,6 +3,7 @@ package me.rerere.locallm.litert
 import android.content.Context
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.ExperimentalApi
+import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.benchmark
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -94,7 +95,11 @@ class LiteRtBenchmarkRunner(
             "Prefill + decode + 32 must fit the model's $ceiling-token safe context"
         }
 
+        val gpuUseIrModel = LiteRtRuntime.effectiveGpuIrModel(
+            preferences.liteRtRuntimeSettings(LocalRuntime.LiteRT).gpuUseIrModel, accelerator,
+        )
         runtime.withExclusiveBenchmark(modelPath, accelerator) {
+            android.util.Log.i("LiteRtRuntime", "benchmark: accelerator=$accelerator gpuUseIrModel=$gpuUseIrModel")
             // All runs use the same isolated cache folder, allowing cold / steady
             // initialization measurements without modifying the chat cache.
             val cache = File(context.cacheDir, "litert-benchmark-${System.nanoTime()}")
@@ -106,13 +111,19 @@ class LiteRtBenchmarkRunner(
                 for (index in 0 until runCount) {
                     currentCoroutineContext().ensureActive()
                     // This call creates and releases native benchmark resources itself.
-                    val info = benchmark(
-                        modelPath = modelPath,
-                        backend = backend,
-                        prefillTokens = prefillTokens,
-                        decodeTokens = decodeTokens,
-                        cacheDir = cache.absolutePath,
-                    )
+                    val previousIrModel = ExperimentalFlags.gpuUseIrModel
+                    ExperimentalFlags.gpuUseIrModel = gpuUseIrModel
+                    val info = try {
+                        benchmark(
+                            modelPath = modelPath,
+                            backend = backend,
+                            prefillTokens = prefillTokens,
+                            decodeTokens = decodeTokens,
+                            cacheDir = cache.absolutePath,
+                        )
+                    } finally {
+                        ExperimentalFlags.gpuUseIrModel = previousIrModel
+                    }
                     // Keep the SDK's BenchmarkInfo internal to :local-llm. Public API
                     // must not expose it because the dependency uses `implementation`.
                     results.add(Run(index + 1, Metrics(

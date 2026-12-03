@@ -145,6 +145,7 @@ fun ProviderConfigureLiteRT(
     var visionEnabled by remember(runSettings) { mutableStateOf(runSettings?.visionEnabled ?: true) }
     var audioEnabled by remember(runSettings) { mutableStateOf(runSettings?.audioEnabled ?: true) }
     var speculativeDecoding by remember(runSettings) { mutableStateOf(runSettings?.speculativeDecoding ?: false) }
+    var gpuUseIrModel by remember(runSettings) { mutableStateOf(runSettings?.gpuUseIrModel ?: false) }
     var constrainedDecoding by remember(runSettings) { mutableStateOf(runSettings?.constrainedDecoding ?: true) }
     var idleMinutesField by remember(runSettings) { mutableStateOf((runSettings?.idleTeardownMinutes ?: 5).toString()) }
     var repetitionField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.repetitionPenalty ?: 1.1f).toString()) }
@@ -347,6 +348,14 @@ fun ProviderConfigureLiteRT(
                 Switch(checked = speculativeDecoding, onCheckedChange = { speculativeDecoding = it }, enabled = !busy && runSettings != null)
             }
             HorizontalDivider()
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("GPU IrModel（实验性）", style = MaterialTheme.typography.titleSmall)
+                    Text("使用新的 GPU 计算图初始化管线。可能影响内存、速度和兼容性；默认关闭，出现异常时请关闭。仅 GPU 后端生效。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = gpuUseIrModel, onCheckedChange = { gpuUseIrModel = it }, enabled = !busy && runSettings != null)
+            }
+            HorizontalDivider()
             LiteRtNumericSettingRow(
                 title = "模型空闲释放时间",
                 description = "空闲达到该时间后释放模型与 KV Cache；0 表示不自动释放。",
@@ -460,7 +469,8 @@ fun ProviderConfigureLiteRT(
                         require(ngramWindow != null && ngramWindow >= 0) { "N-gram 历史窗口请输入非负整数" }
                         val contextChanged = runSettings?.maxNumTokensOverride != tokens
                         val engineChanged = contextChanged || runSettings?.visionEnabled != visionEnabled ||
-                            runSettings?.audioEnabled != audioEnabled || runSettings?.speculativeDecoding != speculativeDecoding
+                            runSettings?.audioEnabled != audioEnabled || runSettings?.speculativeDecoding != speculativeDecoding ||
+                            runSettings?.gpuUseIrModel != gpuUseIrModel
                         prefs.setLiteRtRuntimeSettings(
                             LocalRuntime.LiteRT,
                             LiteRtRuntimeSettings(
@@ -471,6 +481,7 @@ fun ProviderConfigureLiteRT(
                                 toolBudgetPercent = toolBudgetPercent,
                                 constrainedDecoding = constrainedDecoding,
                                 speculativeDecoding = speculativeDecoding,
+                                gpuUseIrModel = gpuUseIrModel,
                                 audioEnabled = audioEnabled,
                                 visionEnabled = visionEnabled,
                                 idleTeardownMinutes = idleMinutes,

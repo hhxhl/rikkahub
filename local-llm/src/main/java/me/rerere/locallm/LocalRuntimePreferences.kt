@@ -30,6 +30,7 @@ data class LiteRtRuntimeSettings(
     val speculativeDecoding: Boolean = false,
     val audioEnabled: Boolean = true,
     val visionEnabled: Boolean = true,
+    val gpuUseIrModel: Boolean = false,
 )
 
 /**
@@ -226,6 +227,7 @@ class LocalRuntimePreferences(private val context: Context) {
                 speculativeDecoding = values[speculativeDecodingKey(runtime)] ?: false,
                 audioEnabled = values[audioEnabledKey(runtime)] ?: true,
                 visionEnabled = values[visionEnabledKey(runtime)] ?: true,
+                gpuUseIrModel = values[gpuUseIrModelKey(runtime)] ?: false,
                 decoding = LiteRtDecodingSettings(
                     repetitionPenalty = values[repetitionPenaltyKey(runtime)] ?: 1.1f,
                     presencePenalty = values[presencePenaltyKey(runtime)] ?: 0f,
@@ -262,6 +264,7 @@ class LocalRuntimePreferences(private val context: Context) {
             values[speculativeDecodingKey(runtime)] = settings.speculativeDecoding
             values[audioEnabledKey(runtime)] = settings.audioEnabled
             values[visionEnabledKey(runtime)] = settings.visionEnabled
+            values[gpuUseIrModelKey(runtime)] = settings.gpuUseIrModel
             values[repetitionPenaltyKey(runtime)] = settings.decoding.repetitionPenalty
             values[presencePenaltyKey(runtime)] = settings.decoding.presencePenalty
             values[frequencyPenaltyKey(runtime)] = settings.decoding.frequencyPenalty
@@ -276,6 +279,9 @@ class LocalRuntimePreferences(private val context: Context) {
 
     private fun audioEnabledKey(runtime: LocalRuntime) =
         booleanPreferencesKey("audio_enabled_${runtime.displayName}")
+
+    private fun gpuUseIrModelKey(runtime: LocalRuntime) =
+        booleanPreferencesKey("gpu_use_ir_model_${runtime.displayName}")
 
     private fun speculativeDecodingKey(runtime: LocalRuntime) =
         booleanPreferencesKey("speculative_decoding_${runtime.displayName}")

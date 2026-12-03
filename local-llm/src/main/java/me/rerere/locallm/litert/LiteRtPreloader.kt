@@ -82,6 +82,7 @@ class LiteRtPreloader(
             supportImage = imageSupport,
             supportAudio = settings.audioEnabled && config.supportsAudio,
             speculativeDecoding = settings.speculativeDecoding,
+            gpuUseIrModel = settings.gpuUseIrModel,
             visionAccelerator = config.visionAccelerator ?: "gpu",
         )
     }

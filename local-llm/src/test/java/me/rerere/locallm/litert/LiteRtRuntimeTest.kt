@@ -26,6 +26,15 @@ import org.junit.Test
 class LiteRtRuntimeTest {
 
     @Test
+    fun `GPU IrModel defaults off and is gated by accelerator`() {
+        assertFalse(me.rerere.locallm.LiteRtRuntimeSettings().gpuUseIrModel)
+        assertFalse(LiteRtRuntime.effectiveGpuIrModel(false, "GPU"))
+        assertTrue(LiteRtRuntime.effectiveGpuIrModel(true, "GPU"))
+        assertFalse(LiteRtRuntime.effectiveGpuIrModel(true, "CPU"))
+        assertFalse(LiteRtRuntime.effectiveGpuIrModel(true, "NPU"))
+    }
+
+    @Test
     fun `prewarm replays the whole completed history without a dummy user turn`() {
         val history = listOf(Turn(ROLE_USER, "question"), Turn(ROLE_ASSISTANT, "answer"))
         val restored = nativePrewarmHistory(history)!!
