@@ -35,26 +35,30 @@ class KnowledgeRepository(
         ModelFile(file.path, "raw-v1:${file.path}:${file.length()}:${file.lastModified()}")
     }
 
-    suspend fun index(library: String, document: String, text: String, semantic: Boolean = true) = mutations.withLock {
-        indexLocked(library, document, text, semantic)
+    suspend fun index(library: String, document: String, text: String, semantic: Boolean = true, name: String? = null, onProgress: (Int, Int) -> Unit = { _, _ -> }) = mutations.withLock {
+        indexLocked(library, document, text, semantic, name, onProgress)
     }
 
-    private suspend fun indexLocked(library: String, document: String, text: String, semantic: Boolean) {
+    private suspend fun indexLocked(library: String, document: String, text: String, semantic: Boolean, name: String? = null, onProgress: (Int, Int) -> Unit = { _, _ -> }) {
         val chunks = withContext(Dispatchers.Default) { chunkText(text) }
         val model = if (semantic) checkNotNull(selected()) { "No local embedding model selected" } else null
         val vectors = model?.let { m ->
             val cached = store.cachedVectors(document, m.identity).toMutableMap()
             val missing = chunks.distinct().filterNot { it in cached }
+            var done = 0
+            onProgress(done, missing.size)
             for (batch in missing.chunked(8)) {
                 val generated = runtime.embedBatch(m.path, batch)
                 batch.zip(generated).forEach { (text, vector) -> cached[text] = vector }
+                done += batch.size
+                onProgress(done, missing.size)
             }
             chunks.map { checkNotNull(cached[it]) }
         }
         check(model == null || selected() == model) { "Embedding model changed during indexing" }
         store.replace(library, document, text, model?.identity, chunks.mapIndexed { i, chunk ->
             IndexedChunk(chunk, vectors?.get(i))
-        })
+        }, name)
     }
 
     suspend fun search(library: String, query: String, mode: KnowledgeSearchMode = KnowledgeSearchMode.HYBRID, limit: Int = 3, minCosine: Double = 0.5): List<KnowledgeHit> {
@@ -78,6 +82,12 @@ class KnowledgeRepository(
         val text = checkNotNull(store.original(document)) { "Document not found" }
         indexLocked(library, document, text, true)
     }
+
+    suspend fun libraries() = store.libraries()
+    suspend fun documents(library: String) = store.documents(library)
+    suspend fun original(document: String) = store.original(document)
+    suspend fun saveLibrary(id: String, name: String) = mutations.withLock { store.saveLibrary(id, name) }
+    suspend fun deleteLibrary(id: String) = mutations.withLock { store.deleteLibrary(id) }
 
     suspend fun delete(document: String) = mutations.withLock { store.delete(document) }
 }
