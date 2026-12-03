@@ -4,6 +4,8 @@ import android.content.Context
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
+import com.google.ai.edge.litertlm.ModelInfo
+import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.benchmark
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +14,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import me.rerere.locallm.LocalRuntime
 import me.rerere.locallm.LocalRuntimePreferences
+import me.rerere.locallm.LiteRtRuntimeSettings
+import me.rerere.locallm.LiteRtDecodingSettings
 
 /** Standalone LiteRT-LM benchmark; never uses the chat Engine/Conversation. */
 class LiteRtBenchmarkRunner(
@@ -21,7 +25,49 @@ class LiteRtBenchmarkRunner(
 ) {
     companion object {
         val SUPPORTED_ACCELERATORS: List<String> = listOf("CPU", "GPU", "NPU")
+
+        internal fun resolveConfiguration(
+            config: LiteRtModelConfig,
+            settings: LiteRtRuntimeSettings,
+            accelerator: String,
+            ceiling: Int?,
+            defaultTokens: Int?,
+            fileSupportsSpeculativeDecoding: Boolean,
+        ): Configuration = Configuration(
+            contextTokens = LiteRtProvider.configuredContextTokens(
+                config, ceiling, settings.maxNumTokensOverride, defaultTokens,
+            ),
+            visionBackend = config.visionAccelerator?.takeIf {
+                settings.visionEnabled && config.supportsImage
+            }?.let {
+                when (it) {
+                    "cpu" -> "CPU"
+                    "npu", "tpu" -> "NPU"
+                    else -> "GPU"
+                }
+            },
+            audioEnabled = settings.audioEnabled && config.supportsAudio,
+            speculativeDecoding = settings.speculativeDecoding && fileSupportsSpeculativeDecoding,
+            gpuUseIrModel = LiteRtRuntime.effectiveGpuIrModel(settings.gpuUseIrModel, accelerator),
+            topK = config.topK,
+            topP = config.topP,
+            temperature = config.temperature,
+            decoding = settings.decoding,
+        )
     }
+
+    /** Effective engine/model settings, snapshotted once per benchmark batch. */
+    data class Configuration(
+        val contextTokens: Int,
+        val visionBackend: String?,
+        val audioEnabled: Boolean,
+        val speculativeDecoding: Boolean,
+        val gpuUseIrModel: Boolean,
+        val topK: Int,
+        val topP: Double,
+        val temperature: Double,
+        val decoding: LiteRtDecodingSettings,
+    )
 
     /** Public benchmark snapshot without exposing LiteRT-LM SDK types to the app module. */
     data class Metrics(
@@ -31,6 +77,7 @@ class LiteRtBenchmarkRunner(
         val lastDecodeTokenCount: Int,
         val lastPrefillTokensPerSecond: Double,
         val lastDecodeTokensPerSecond: Double,
+        val actualContextTokens: Int = 0,
     )
 
     data class Run(val index: Int, val metrics: Metrics)
@@ -43,6 +90,7 @@ class LiteRtBenchmarkRunner(
         val startedAtMs: Long,
         val finishedAtMs: Long,
         val runs: List<Run>,
+        val configuration: Configuration? = null,
     ) {
         val prefillTps: Double get() = runs.map { it.metrics.lastPrefillTokensPerSecond }.average()
         val decodeTps: Double get() = runs.map { it.metrics.lastDecodeTokensPerSecond }.average()
@@ -88,51 +136,78 @@ class LiteRtBenchmarkRunner(
             ?: error("Model is not installed: $modelId")
         val modelFile = File(modelPath)
         require(modelFile.isFile) { "Model file does not exist: $modelId" }
-        // The native benchmark does not know our EngineConfig clamp. In particular,
-        // requesting more than a baked ekvNNNN cache may crash JNI instead of throwing.
+        // Reuse the chat allocator, including the baked-file ceiling and dynamic
+        // context override. The 0.20.0 benchmark API accepts maxNumTokens explicitly.
         val config = LiteRtModelMetadata.runtimeConfig(modelFile, modelId)
-        // Native benchmark has its own allocation policy; do not expand its previous
-        // safe budget merely because chat supports an explicit dynamic-context override.
         val limits = LiteRtModelFile.resolveContextLimits(modelFile, modelId, config)
-        val ceiling = limits.defaultTokens ?: limits.ceiling ?: config.maxTokens
-        require(prefillTokens.toLong() + decodeTokens + 32L <= ceiling) {
-            "Prefill + decode + 32 must fit the model's $ceiling-token safe context"
+        val settings = preferences.liteRtRuntimeSettings(LocalRuntime.LiteRT)
+        val fileSupportsSpec = if (settings.speculativeDecoding) {
+            runCatching {
+                ModelInfo.from(modelPath).use { info ->
+                    (info as? ModelInfo.Llm)?.hasSpeculativeDecodingSupport() == true
+                }
+            }.getOrDefault(false)
+        } else false
+        val configuration = resolveConfiguration(
+            config, settings, accelerator, limits.ceiling, limits.defaultTokens, fileSupportsSpec,
+        )
+        val contextTokens = configuration.contextTokens
+        require(prefillTokens.toLong() + decodeTokens + 32L <= contextTokens) {
+            "Prefill + decode + 32 must fit the configured $contextTokens-token context"
         }
 
-        val gpuUseIrModel = LiteRtRuntime.effectiveGpuIrModel(
-            preferences.liteRtRuntimeSettings(LocalRuntime.LiteRT).gpuUseIrModel, accelerator,
-        )
         runtime.withExclusiveBenchmark(modelPath, accelerator) {
-            android.util.Log.i("LiteRtRuntime", "benchmark: accelerator=$accelerator gpuUseIrModel=$gpuUseIrModel")
+            android.util.Log.i("LiteRtRuntime", "benchmark: accelerator=$accelerator configuration=$configuration")
             // All runs use the same isolated cache folder, allowing cold / steady
             // initialization measurements without modifying the chat cache.
             val cache = File(context.cacheDir, "litert-benchmark-${System.nanoTime()}")
             check(cache.mkdirs()) { "Cannot create benchmark cache directory" }
             try {
-                val backend = when (accelerator) {
+                fun backendFor(name: String): Backend = when (name) {
                     "CPU" -> Backend.CPU()
                     "GPU" -> Backend.GPU()
                     "NPU" -> Backend.NPU(nativeLibraryDir = context.applicationInfo.nativeLibraryDir)
-                    else -> error("Unsupported accelerator: $accelerator")
+                    else -> error("Unsupported accelerator: $name")
                 }
+                val backend = backendFor(accelerator)
+                val visionBackend = configuration.visionBackend?.let(::backendFor)
+                val audioBackend = if (configuration.audioEnabled) Backend.CPU() else null
+                val sampler = if (accelerator == "NPU") null else SamplerConfig(
+                    topK = configuration.topK,
+                    topP = configuration.topP,
+                    temperature = configuration.temperature,
+                )
                 val startedAtMs = System.currentTimeMillis()
                 val results = mutableListOf<Run>()
                 for (index in 0 until runCount) {
                     currentCoroutineContext().ensureActive()
                     // This call creates and releases native benchmark resources itself.
                     val previousIrModel = ExperimentalFlags.gpuUseIrModel
-                    ExperimentalFlags.gpuUseIrModel = gpuUseIrModel
+                    val previousSpec = ExperimentalFlags.enableSpeculativeDecoding
+                    val previousConstraint = ExperimentalFlags.enableConversationConstrainedDecoding
+                    ExperimentalFlags.gpuUseIrModel = configuration.gpuUseIrModel
+                    ExperimentalFlags.enableSpeculativeDecoding = configuration.speculativeDecoding
+                    // Native benchmark has no tool declarations or real chat prompt.
+                    ExperimentalFlags.enableConversationConstrainedDecoding = false
                     val info = try {
                         benchmark(
                             modelPath = modelPath,
                             backend = backend,
+                            visionBackend = visionBackend,
+                            audioBackend = audioBackend,
                             prefillTokens = prefillTokens,
                             decodeTokens = decodeTokens,
                             cacheDir = cache.absolutePath,
+                            maxNumTokens = contextTokens,
+                            samplerConfig = sampler,
+                            repetitionPenaltyConfig = configuration.decoding.nativePenalty(),
                         )
                     } finally {
                         ExperimentalFlags.gpuUseIrModel = previousIrModel
+                        ExperimentalFlags.enableSpeculativeDecoding = previousSpec
+                        ExperimentalFlags.enableConversationConstrainedDecoding = previousConstraint
                     }
+                    android.util.Log.i("LiteRtRuntime", "benchmark: run=${index + 1} requestedContext=$contextTokens actualContext=${info.maxNumTokens}")
                     // Keep the SDK's BenchmarkInfo internal to :local-llm. Public API
                     // must not expose it because the dependency uses `implementation`.
                     results.add(Run(index + 1, Metrics(
@@ -142,6 +217,7 @@ class LiteRtBenchmarkRunner(
                         lastDecodeTokenCount = info.lastDecodeTokenCount,
                         lastPrefillTokensPerSecond = info.lastPrefillTokensPerSecond,
                         lastDecodeTokensPerSecond = info.lastDecodeTokensPerSecond,
+                        actualContextTokens = info.maxNumTokens,
                     )))
                     onProgress(index + 1)
                 }
@@ -153,6 +229,7 @@ class LiteRtBenchmarkRunner(
                     startedAtMs = startedAtMs,
                     finishedAtMs = System.currentTimeMillis(),
                     runs = results,
+                    configuration = configuration,
                 )
             } finally {
                 // Do not remove the model's normal compiled cache or local files.

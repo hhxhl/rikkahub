@@ -3,8 +3,39 @@ package me.rerere.locallm.litert
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import me.rerere.locallm.LiteRtRuntimeSettings
+import me.rerere.locallm.LiteRtDecodingSettings
 
 class LiteRtBenchmarkCsvTest {
+    @Test
+    fun `benchmark inherits chat context and supported engine settings`() {
+        val model = LiteRtModelDefaults.forModelFile("gemma-4-E2B-it.litertlm")
+        val settings = LiteRtRuntimeSettings(
+            maxNumTokensOverride = 8192, visionEnabled = false, audioEnabled = false,
+            speculativeDecoding = true, gpuUseIrModel = true,
+            decoding = LiteRtDecodingSettings(repetitionPenalty = 1.2f),
+        )
+        val config = LiteRtBenchmarkRunner.resolveConfiguration(model, settings, "GPU", 32768, 4096, true)
+        assertEquals(8192, config.contextTokens)
+        assertEquals(null, config.visionBackend)
+        assertEquals(false, config.audioEnabled)
+        assertEquals(true, config.speculativeDecoding)
+        assertEquals(true, config.gpuUseIrModel)
+        assertEquals(model.topK, config.topK)
+        assertEquals(settings.decoding, config.decoding)
+    }
+
+    @Test
+    fun `benchmark clamps baked context and respects capability gates`() {
+        val model = LiteRtModelDefaults.forModelFile("gemma-4-E2B-it.litertlm")
+        val settings = LiteRtRuntimeSettings(maxNumTokensOverride = 8192, gpuUseIrModel = true, speculativeDecoding = true)
+        val config = LiteRtBenchmarkRunner.resolveConfiguration(model, settings, "CPU", 4096, 4096, false)
+        assertEquals(4096, config.contextTokens)
+        assertEquals("GPU", config.visionBackend)
+        assertEquals(true, config.audioEnabled)
+        assertEquals(false, config.speculativeDecoding)
+        assertEquals(false, config.gpuUseIrModel)
+    }
     private fun info(init: Double, prefill: Double, decode: Double): LiteRtBenchmarkRunner.Metrics = LiteRtBenchmarkRunner.Metrics(
         initTimeInSecond = init,
         timeToFirstTokenInSecond = 0.5,
