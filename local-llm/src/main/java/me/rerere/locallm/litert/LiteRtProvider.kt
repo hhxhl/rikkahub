@@ -365,8 +365,14 @@ class LiteRtProvider(
         var loadedRawBytes = 0L
         var loadedRawTokens = 0L
         val droppedTools = mutableListOf<String>()
-        val toolCapable = ModelAbility.TOOL in params.model.abilities ||
-            LiteRtModelMetadata.canDeclareTools(params.model.modelId, LiteRtModelMetadata.inspect(java.io.File(modelPath))?.tools)
+        val nativeToolCapability = LiteRtModelMetadata.inspect(java.io.File(modelPath))?.tools
+        val configuredToolCapability = ModelAbility.TOOL in params.model.abilities
+        val compatibleToolCapability = LiteRtModelMetadata.canDeclareTools(params.model.modelId, null)
+        val toolCapable = configuredToolCapability || nativeToolCapability == true || compatibleToolCapability
+        if (params.tools.isNotEmpty()) {
+            Log.i(TAG, "tool capability: model=${params.model.modelId} native=$nativeToolCapability " +
+                "configured=$configuredToolCapability compatibility=$compatibleToolCapability effective=$toolCapable")
+        }
         if (!toolCapable) droppedTools += params.tools.map { it.name }
         val declarations = (if (toolCapable) params.tools else emptyList()).mapNotNull { tool ->
             val declaration = LiteRtToolDeclaration(tool)

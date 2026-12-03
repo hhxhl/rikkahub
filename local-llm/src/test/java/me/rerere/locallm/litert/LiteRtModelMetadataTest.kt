@@ -78,6 +78,15 @@ class LiteRtModelMetadataTest {
     }
 
     @Test
+    fun `LFM v0200 exact export permits tools without SDK flag`() {
+        val name = "LFM2.5-1.2B-Instruct_int4_v0200.litertlm"
+        assertEquals(true, LiteRtModelMetadata.canDeclareTools(name, false))
+        assertEquals(true, LiteRtModelMetadata.canDeclareTools(name, null))
+        assertEquals(listOf(ModelAbility.TOOL), LiteRtModelMetadata.deriveCapabilities(name).abilities)
+        assertEquals(false, LiteRtModelMetadata.canDeclareTools("LFM2.5-1.2B-Instruct_int4.litertlm", false))
+    }
+
+    @Test
     fun `SDK encoder metadata overrides catalog guesses but missing fields retain compatibility`() {
         val base = LiteRtModelDefaults.forModelFile("gemma-4-E2B-it.litertlm")
         val info = LiteRtModelMetadata.FileInfo(4096, false, false, false, false, 0, Double.NaN, Double.NaN)

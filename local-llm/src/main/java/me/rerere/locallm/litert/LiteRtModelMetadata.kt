@@ -118,6 +118,7 @@ object LiteRtModelMetadata {
         "qwen3-0.6b_ekv1280.litertlm",
         "qwen3_0.6b_nothink_q4_block32_ekv1280.litertlm",
         "qwen3.5-0.8b_mixed48_h1024.litertlm",
+        "lfm2.5-1.2b-instruct_int4_v0200.litertlm",
     )
 
     internal fun canDeclareTools(modelId: String, nativeTools: Boolean?): Boolean =
