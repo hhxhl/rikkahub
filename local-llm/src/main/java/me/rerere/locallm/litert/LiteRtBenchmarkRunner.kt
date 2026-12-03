@@ -13,12 +13,16 @@ import kotlinx.coroutines.withContext
 import me.rerere.locallm.LocalRuntime
 import me.rerere.locallm.LocalRuntimePreferences
 
-/** Standalone LiteRT-LM 0.13.1 benchmark; never uses the chat Engine/Conversation. */
+/** Standalone LiteRT-LM benchmark; never uses the chat Engine/Conversation. */
 class LiteRtBenchmarkRunner(
     private val context: Context,
     private val runtime: LiteRtRuntime,
     private val preferences: LocalRuntimePreferences,
 ) {
+    companion object {
+        val SUPPORTED_ACCELERATORS: List<String> = listOf("CPU", "GPU", "NPU")
+    }
+
     /** Public benchmark snapshot without exposing LiteRT-LM SDK types to the app module. */
     data class Metrics(
         val initTimeInSecond: Double,
@@ -78,7 +82,7 @@ class LiteRtBenchmarkRunner(
         require(prefillTokens in 1..8192) { "Prefill tokens must be between 1 and 8192" }
         require(decodeTokens in 1..4096) { "Decode tokens must be between 1 and 4096" }
         require(runCount in 1..10) { "Run count must be between 1 and 10" }
-        require(accelerator in setOf("CPU", "GPU")) { "Unsupported accelerator" }
+        require(accelerator in SUPPORTED_ACCELERATORS) { "Unsupported accelerator" }
 
         val modelPath = preferences.installedModels(LocalRuntime.LiteRT)[modelId]
             ?: error("Model is not installed: $modelId")
@@ -105,7 +109,12 @@ class LiteRtBenchmarkRunner(
             val cache = File(context.cacheDir, "litert-benchmark-${System.nanoTime()}")
             check(cache.mkdirs()) { "Cannot create benchmark cache directory" }
             try {
-                val backend = if (accelerator == "GPU") Backend.GPU() else Backend.CPU()
+                val backend = when (accelerator) {
+                    "CPU" -> Backend.CPU()
+                    "GPU" -> Backend.GPU()
+                    "NPU" -> Backend.NPU(nativeLibraryDir = context.applicationInfo.nativeLibraryDir)
+                    else -> error("Unsupported accelerator: $accelerator")
+                }
                 val startedAtMs = System.currentTimeMillis()
                 val results = mutableListOf<Run>()
                 for (index in 0 until runCount) {

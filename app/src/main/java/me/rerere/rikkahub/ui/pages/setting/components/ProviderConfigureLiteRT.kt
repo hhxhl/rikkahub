@@ -642,6 +642,7 @@ fun ProviderConfigureLiteRT(
                     key(model.modelId) {
                         LiteRtBenchmarkTester(
                             modelId = model.modelId,
+                            configuredAccelerator = modelAccelerators[model.modelId] ?: "GPU",
                             enabled = !busy && model.modelId in installed,
                             modifier = Modifier.size(40.dp),
                         )

@@ -46,7 +46,12 @@ import java.util.Locale
 
 /** A model-scoped benchmark action displayed immediately after the NPU chip. */
 @Composable
-fun LiteRtBenchmarkTester(modelId: String, enabled: Boolean, modifier: Modifier = Modifier) {
+fun LiteRtBenchmarkTester(
+    modelId: String,
+    configuredAccelerator: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val runtime = koinInject<LiteRtRuntime>()
@@ -56,7 +61,7 @@ fun LiteRtBenchmarkTester(modelId: String, enabled: Boolean, modifier: Modifier 
     }
 
     var dialogOpen by remember { mutableStateOf(false) }
-    var accelerator by remember { mutableStateOf("CPU") }
+    var accelerator by remember { mutableStateOf(configuredAccelerator) }
     var prefill by remember { mutableStateOf("256") }
     var decode by remember { mutableStateOf("256") }
     var runCount by remember { mutableStateOf("3") }
@@ -87,7 +92,17 @@ fun LiteRtBenchmarkTester(modelId: String, enabled: Boolean, modifier: Modifier 
         }
     }
 
-    IconButton(onClick = { dialogOpen = true }, enabled = enabled, modifier = modifier) {
+    IconButton(onClick = {
+        // Start each new test with the model's current provider setting. A temporary
+        // override in this dialog never changes the persisted model accelerator.
+        accelerator = configuredAccelerator
+        if (result?.accelerator != accelerator) {
+            result = null
+            error = null
+            exported = false
+        }
+        dialogOpen = true
+    }, enabled = enabled && !running, modifier = modifier) {
         Icon(HugeIcons.Tools, contentDescription = stringResource(R.string.litert_benchmark_title))
     }
 
@@ -107,11 +122,19 @@ fun LiteRtBenchmarkTester(modelId: String, enabled: Boolean, modifier: Modifier 
                 ) {
                     Text(stringResource(R.string.litert_benchmark_tip))
                     Text(modelId.removeSuffix(".litertlm"))
+                    Text("模型推理后端：$configuredAccelerator；此处切换仅用于本次测试，不修改模型设置。")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("CPU", "GPU").forEach { backend ->
+                        LiteRtBenchmarkRunner.SUPPORTED_ACCELERATORS.forEach { backend ->
                             FilterChip(
                                 selected = accelerator == backend,
-                                onClick = { if (!running) accelerator = backend },
+                                onClick = {
+                                    if (!running && accelerator != backend) {
+                                        accelerator = backend
+                                        result = null
+                                        error = null
+                                        exported = false
+                                    }
+                                },
                                 label = { Text(backend) },
                                 enabled = !running,
                             )
@@ -178,7 +201,7 @@ fun LiteRtBenchmarkTester(modelId: String, enabled: Boolean, modifier: Modifier 
                         }) { Text(stringResource(R.string.litert_benchmark_export)) }
                     }
                     TextButton(
-                        enabled = !running && valid,
+                        enabled = !running && valid && accelerator in LiteRtBenchmarkRunner.SUPPORTED_ACCELERATORS,
                         onClick = {
                             val id = modelId
                             val prefillCount = p ?: return@TextButton
