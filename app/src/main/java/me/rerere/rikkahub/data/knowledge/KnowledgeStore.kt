@@ -137,7 +137,7 @@ class KnowledgeStore(context: Context, databaseName: String? = "local_knowledge.
         val conditions = mutableListOf<String>()
         val args = mutableListOf(library)
         if (keyword) { conditions += "c.id IN (SELECT docid FROM chunk_fts WHERE chunk_fts MATCH ?)"; args += match }
-        if (semantic) { conditions += "(d.model=? AND c.vector IS NOT NULL)"; args += checkNotNull(model) }
+        if (semantic) { conditions += "((d.model=? OR substr(d.model,1,length(?)+7)=? || ':title=') AND c.vector IS NOT NULL)"; args += checkNotNull(model); args += model; args += model }
         val sql = "SELECT c.document,c.ordinal,c.body,c.vector,d.model FROM chunks c JOIN documents d ON c.document=d.id WHERE d.library=? AND (" + conditions.joinToString(" OR ") + ")"
         var candidates = 0
         var rejected = 0
@@ -147,7 +147,7 @@ class KnowledgeStore(context: Context, databaseName: String? = "local_knowledge.
                 coroutineContext.ensureActive()
                 val body = cursor.getString(2)
                 val lexical = if (keyword) lexicalTerms(body).toSet().count { it in termSet }.toDouble() / terms.size else 0.0
-                val similarity = if (semantic && cursor.getString(4) == model && !cursor.isNull(3)) {
+                val similarity = if (semantic && (cursor.getString(4) == model || cursor.getString(4)?.startsWith("$model:title=") == true) && !cursor.isNull(3)) {
                     val stored = decodeVector(cursor.getBlob(3))
                     val queryVector = checkNotNull(vector)
                     if (stored.size == queryVector.size) cosine(stored, queryVector) else -1.0

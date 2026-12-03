@@ -72,3 +72,16 @@ internal fun cosine(a: FloatArray, b: FloatArray): Double {
     }
     return if (aa > 0 && bb > 0) (dot / sqrt(aa * bb)).coerceIn(-1.0, 1.0) else 0.0
 }
+
+internal data class KnowledgeText(val title: String, val body: String)
+
+internal fun knowledgeText(text: String, fallback: String): KnowledgeText {
+    val trimmed = text.trim()
+    val paragraphs = trimmed.split(Regex("\\r?\\n\\s*\\r?\\n"), limit = 2)
+    val first = paragraphs.firstOrNull().orEmpty().trim()
+    val heading = first.removePrefix("#").trimStart('#', ' ')
+    val isHeading = paragraphs.size == 2 && !first.contains('\n') &&
+        heading.length in 1..80 && !heading.any { it in "。！？；.!?;" }
+    return if (isHeading) KnowledgeText(heading, paragraphs[1].trim())
+    else KnowledgeText(fallback.ifBlank { "none" }, trimmed)
+}

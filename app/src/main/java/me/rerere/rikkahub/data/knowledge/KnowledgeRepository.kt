@@ -33,7 +33,7 @@ class KnowledgeRepository(
         if (!file.isFile || !file.canRead()) return@withContext null
         // Version by file identity; replacing a model invalidates its old vectors.
         val gemma = model.modelId.contains("embeddinggemma", ignoreCase = true) || file.name.contains("embeddinggemma", ignoreCase = true)
-        val version = if (gemma) "gemma-search-v2" else "raw-v2"
+        val version = if (gemma) "gemma-search-v3" else "raw-v3"
         ModelFile(file.path, "$version:${file.path}:${file.length()}:${file.lastModified()}", gemma)
     }
 
@@ -42,15 +42,19 @@ class KnowledgeRepository(
     }
 
     private suspend fun indexLocked(library: String, document: String, text: String, semantic: Boolean, name: String? = null, onProgress: (Int, Int) -> Unit = { _, _ -> }) {
-        val chunks = withContext(Dispatchers.Default) { chunkText(text) }
+        val documentName = name ?: store.documents(library).firstOrNull { it.id == document }?.name.orEmpty()
+        val parsed = knowledgeText(text, documentName)
+        val chunks = withContext(Dispatchers.Default) { chunkText(parsed.body) }
+        val indexIdentitySuffix = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(parsed.title.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
         val model = if (semantic) checkNotNull(selected()) { "No local embedding model selected" } else null
         val vectors = model?.let { m ->
-            val cached = store.cachedVectors(document, m.identity).toMutableMap()
+            val cached = store.cachedVectors(document, m.identity + ":title=" + indexIdentitySuffix).toMutableMap()
             val missing = chunks.distinct().filterNot { it in cached }
             var done = 0
             onProgress(done, missing.size)
             for (batch in missing.chunked(8)) {
-                val generated = runtime.embedBatch(m.path, batch.map { if (m.gemma) "title: none | text: $it" else it })
+                val generated = runtime.embedBatch(m.path, batch.map { if (m.gemma) "title: ${parsed.title} | text: $it" else it })
                 batch.zip(generated).forEach { (text, vector) -> cached[text] = vector }
                 done += batch.size
                 onProgress(done, missing.size)
@@ -58,12 +62,12 @@ class KnowledgeRepository(
             chunks.map { checkNotNull(cached[it]) }
         }
         check(model == null || selected() == model) { "Embedding model changed during indexing" }
-        store.replace(library, document, text, model?.identity, chunks.mapIndexed { i, chunk ->
+        store.replace(library, document, text, model?.let { it.identity + ":title=" + indexIdentitySuffix }, chunks.mapIndexed { i, chunk ->
             IndexedChunk(chunk, vectors?.get(i))
         }, name)
     }
 
-    suspend fun search(library: String, query: String, mode: KnowledgeSearchMode = KnowledgeSearchMode.HYBRID, limit: Int = 3, minCosine: Double = 0.5): List<KnowledgeHit> {
+    suspend fun search(library: String, query: String, mode: KnowledgeSearchMode = KnowledgeSearchMode.HYBRID, limit: Int = 3, minCosine: Double = 0.65): List<KnowledgeHit> {
         if (query.isBlank()) return emptyList()
         val started = android.os.SystemClock.elapsedRealtime()
         val model = if (mode == KnowledgeSearchMode.KEYWORD) null else selected()
