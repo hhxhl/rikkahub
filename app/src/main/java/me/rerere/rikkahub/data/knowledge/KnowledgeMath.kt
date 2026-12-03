@@ -5,13 +5,21 @@ import java.nio.ByteOrder
 import java.util.Locale
 import kotlin.math.sqrt
 
-internal fun chunkText(text: String, size: Int = 480, overlap: Int = 64): List<String> {
+internal fun chunkText(text: String, size: Int = 320, overlap: Int = 40): List<String> {
     require(size > 0 && overlap in 0 until size)
+    return text.split(Regex("\\r?\\n\\s*\\r?\\n")).flatMap { chunkParagraph(it, size, overlap) }
+}
+
+private fun chunkParagraph(text: String, size: Int, overlap: Int): List<String> {
     val points = text.codePoints().toArray()
     val result = mutableListOf<String>()
     var start = 0
     while (start < points.size) {
-        val end = minOf(start + size, points.size)
+        val hardEnd = minOf(start + size, points.size)
+        val end = if (hardEnd == points.size) hardEnd else
+            (hardEnd downTo (start + maxOf(overlap + 1, size / 2))).firstOrNull {
+                points[it - 1] in intArrayOf(0x3002, 0xff01, 0xff1f, 10, 46, 33, 63)
+            } ?: hardEnd
         String(points, start, end - start).trim().takeIf { it.isNotEmpty() }?.let(result::add)
         if (end == points.size) break
         start = end - overlap

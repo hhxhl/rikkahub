@@ -21,7 +21,7 @@ class KnowledgeRepository(
     private val runtime: LiteRtEmbeddingRuntime,
 ) {
     private val mutations = Mutex()
-    private data class ModelFile(val path: String, val identity: String)
+    private data class ModelFile(val path: String, val identity: String, val gemma: Boolean)
     private suspend fun selected(): ModelFile? = withContext(Dispatchers.IO) {
         val config = settings.awaitLoaded()
         val id = config.embeddingModelId ?: return@withContext null
@@ -32,7 +32,9 @@ class KnowledgeRepository(
         val file = File(path).canonicalFile
         if (!file.isFile || !file.canRead()) return@withContext null
         // Version by file identity; replacing a model invalidates its old vectors.
-        ModelFile(file.path, "raw-v1:${file.path}:${file.length()}:${file.lastModified()}")
+        val gemma = model.modelId.contains("embeddinggemma", ignoreCase = true) || file.name.contains("embeddinggemma", ignoreCase = true)
+        val version = if (gemma) "gemma-search-v2" else "raw-v2"
+        ModelFile(file.path, "$version:${file.path}:${file.length()}:${file.lastModified()}", gemma)
     }
 
     suspend fun index(library: String, document: String, text: String, semantic: Boolean = true, name: String? = null, onProgress: (Int, Int) -> Unit = { _, _ -> }) = mutations.withLock {
@@ -48,7 +50,7 @@ class KnowledgeRepository(
             var done = 0
             onProgress(done, missing.size)
             for (batch in missing.chunked(8)) {
-                val generated = runtime.embedBatch(m.path, batch)
+                val generated = runtime.embedBatch(m.path, batch.map { if (m.gemma) "title: none | text: $it" else it })
                 batch.zip(generated).forEach { (text, vector) -> cached[text] = vector }
                 done += batch.size
                 onProgress(done, missing.size)
@@ -63,9 +65,10 @@ class KnowledgeRepository(
 
     suspend fun search(library: String, query: String, mode: KnowledgeSearchMode = KnowledgeSearchMode.HYBRID, limit: Int = 3, minCosine: Double = 0.5): List<KnowledgeHit> {
         if (query.isBlank()) return emptyList()
+        val started = android.os.SystemClock.elapsedRealtime()
         val model = if (mode == KnowledgeSearchMode.KEYWORD) null else selected()
         val vector = try {
-            model?.let { runtime.embed(it.path, query) }?.also {
+            model?.let { runtime.embed(it.path, if (it.gemma) "task: search result | query: ${query.trim()}" else query) }?.also {
                 check(selected() == model) { "Embedding model changed during search" }
             }
         } catch (e: CancellationException) {
@@ -75,7 +78,11 @@ class KnowledgeRepository(
             Log.w("KnowledgeRepository", "Semantic retrieval unavailable; using keywords", e)
             null
         }
-        return store.search(library, query, model?.identity, vector, mode, limit, minCosine)
+        val sqlStart = android.os.SystemClock.elapsedRealtime()
+        return store.search(library, query, model?.identity, vector, mode, limit, minCosine).also {
+            val end = android.os.SystemClock.elapsedRealtime()
+            Log.i("KnowledgeRepository", "perf: mode=$mode hits=${it.size} vectorMs=${sqlStart-started} sqliteMs=${end-sqlStart} totalMs=${end-started} threshold=$minCosine")
+        }
     }
 
     suspend fun reindex(library: String, document: String) = mutations.withLock {

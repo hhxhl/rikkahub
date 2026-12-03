@@ -139,6 +139,9 @@ class KnowledgeStore(context: Context, databaseName: String? = "local_knowledge.
         if (keyword) { conditions += "c.id IN (SELECT docid FROM chunk_fts WHERE chunk_fts MATCH ?)"; args += match }
         if (semantic) { conditions += "(d.model=? AND c.vector IS NOT NULL)"; args += checkNotNull(model) }
         val sql = "SELECT c.document,c.ordinal,c.body,c.vector,d.model FROM chunks c JOIN documents d ON c.document=d.id WHERE d.library=? AND (" + conditions.joinToString(" OR ") + ")"
+        var candidates = 0
+        var rejected = 0
+        var maxCosine = -1.0
         db.rawQuery(sql, args.toTypedArray()).use { cursor ->
             while (cursor.moveToNext()) {
                 coroutineContext.ensureActive()
@@ -149,8 +152,10 @@ class KnowledgeStore(context: Context, databaseName: String? = "local_knowledge.
                     val queryVector = checkNotNull(vector)
                     if (stored.size == queryVector.size) cosine(stored, queryVector) else -1.0
                 } else -1.0
+                candidates++
+                maxCosine = maxOf(maxCosine, similarity)
                 val relevant = semantic && similarity >= minCosine
-                if (lexical <= 0 && !relevant) continue
+                if (lexical <= 0 && !relevant) { rejected++; continue }
                 val score = when {
                     mode == KnowledgeSearchMode.KEYWORD || !semantic -> lexical
                     mode == KnowledgeSearchMode.SEMANTIC -> similarity
@@ -160,6 +165,7 @@ class KnowledgeStore(context: Context, databaseName: String? = "local_knowledge.
                 if (heap.size > limit) heap.poll()
             }
         }
+        android.util.Log.i("KnowledgeRepository", "retrieval: candidates=$candidates rejected=$rejected maxCosine=$maxCosine")
         heap.toList().sortedByDescending { it.score }
     }
 }
