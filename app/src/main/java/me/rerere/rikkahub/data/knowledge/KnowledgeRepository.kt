@@ -1,6 +1,12 @@
 package me.rerere.rikkahub.data.knowledge
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.collect
+import me.rerere.locallm.litert.EmbeddingBackend
+import me.rerere.rikkahub.data.datastore.Settings
 import kotlinx.coroutines.withContext
 import me.rerere.ai.provider.ModelType
 import me.rerere.ai.provider.ProviderSetting
@@ -22,20 +28,37 @@ class KnowledgeRepository(
     private val runtime: LiteRtEmbeddingRuntime,
 ) {
     private val mutations = Mutex()
-    private data class ModelFile(val path: String, val identity: String, val gemma: Boolean)
+    private data class ModelFile(val path: String, val identity: String, val gemma: Boolean, val backend: EmbeddingBackend)
     private suspend fun selected(): ModelFile? = withContext(Dispatchers.IO) {
-        val config = settings.awaitLoaded()
-        val id = config.embeddingModelId ?: return@withContext null
+        resolve(settings.awaitLoaded(), prefs.installedModels(LocalRuntime.LiteRT))
+    }
+
+    private fun resolve(config: Settings, installed: Map<String, String>): ModelFile? {
+        val id = config.embeddingModelId ?: return null
         val model = config.providers.filterIsInstance<ProviderSetting.LiteRtLocal>()
             .filter { it.enabled }.flatMap { it.models }.firstOrNull { it.id == id && it.type == ModelType.EMBEDDING }
-            ?: return@withContext null
-        val path = prefs.installedModels(LocalRuntime.LiteRT)[model.modelId] ?: return@withContext null
+            ?: return null
+        val path = installed[model.modelId] ?: return null
         val file = File(path).canonicalFile
-        if (!file.isFile || !file.canRead()) return@withContext null
+        if (!file.isFile || !file.canRead()) return null
         // Version by file identity; replacing a model invalidates its old vectors.
         val gemma = model.modelId.contains("embeddinggemma", ignoreCase = true) || file.name.contains("embeddinggemma", ignoreCase = true)
         val version = if (gemma) "gemma-search-v3" else "raw-v3"
-        ModelFile(file.path, "$version:${file.path}:${file.length()}:${file.lastModified()}", gemma)
+        return ModelFile(file.path, "$version:${file.path}:${file.length()}:${file.lastModified()}", gemma, config.embeddingBackend)
+    }
+
+    suspend fun observePreload() = withContext(Dispatchers.IO) {
+        combine(settings.settingsFlow.filter { !it.init }, prefs.installedModelsFlow(LocalRuntime.LiteRT)) { config, installed ->
+            resolve(config, installed)
+        }.distinctUntilChanged().collect { model ->
+            try {
+                if (model == null) runtime.unload() else runtime.preload(model.path, model.backend)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("KnowledgeRepository", "Embedding preload failed backend=${model?.backend}", e)
+            }
+        }
     }
 
     suspend fun index(library: String, document: String, text: String, semantic: Boolean = true, name: String? = null, onProgress: (Int, Int) -> Unit = { _, _ -> }) = mutations.withLock {
@@ -55,7 +78,7 @@ class KnowledgeRepository(
             var done = 0
             onProgress(done, missing.size)
             for (batch in missing.chunked(8)) {
-                val generated = runtime.embedBatch(m.path, batch.map { if (m.gemma) "title: ${parsed.title} | text: $it" else it })
+                val generated = runtime.embedBatch(m.path, batch.map { if (m.gemma) "title: ${parsed.title} | text: $it" else it }, backend = m.backend)
                 batch.zip(generated).forEach { (text, vector) -> cached[text] = vector }
                 done += batch.size
                 onProgress(done, missing.size)
@@ -77,7 +100,7 @@ class KnowledgeRepository(
         val started = android.os.SystemClock.elapsedRealtime()
         val model = if (mode == KnowledgeSearchMode.KEYWORD) null else selected()
         val vector = try {
-            model?.let { runtime.embed(it.path, if (it.gemma) task.formatQuery(query) else query) }?.also {
+            model?.let { runtime.embed(it.path, if (it.gemma) task.formatQuery(query) else query, backend = it.backend) }?.also {
                 check(selected() == model) { "Embedding model changed during search" }
             }
         } catch (e: CancellationException) {

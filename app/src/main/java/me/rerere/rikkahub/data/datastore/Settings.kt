@@ -40,6 +40,7 @@ data class Settings(
     val chatModelId: Uuid = Uuid.random(),
     val fastModelId: Uuid = Uuid.random(),
     val embeddingModelId: Uuid? = null,
+    val embeddingBackend: me.rerere.locallm.litert.EmbeddingBackend = me.rerere.locallm.litert.EmbeddingBackend.CPU,
     val fastModelReasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
     // 记忆整理用的模型，没设置时用快速模型
     val memoryModelId: Uuid? = null,

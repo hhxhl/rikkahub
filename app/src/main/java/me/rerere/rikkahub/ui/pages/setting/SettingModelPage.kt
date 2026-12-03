@@ -224,6 +224,17 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                     ModelField(model = embeddingModel.currentModel, onClick = { embeddingModel.open() },
                         placeholder = "未启用", onClear = { vm.updateSettings { it.copy(embeddingModelId = null) } })
                 }
+                formItem(headlineContent = { Text("Embedding 后端") }, supportingContent = { Text("初始化失败时不自动回退") }) {
+                    androidx.compose.foundation.layout.Row {
+                        me.rerere.locallm.litert.EmbeddingBackend.entries.forEach { backend ->
+                            androidx.compose.material3.FilterChip(
+                                selected = settings.embeddingBackend == backend,
+                                onClick = { vm.updateSettings { it.copy(embeddingBackend = backend) } },
+                                label = { Text(backend.name) },
+                            )
+                        }
+                    }
+                }
             }
         }
         item {

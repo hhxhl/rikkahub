@@ -92,6 +92,9 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         uuid(FAST_MODEL, Settings::fastModelId) { copy(fastModelId = it) },
         SettingsField(EMBEDDING_MODEL, Settings::embeddingModelId,
             { copy(embeddingModelId = it) }, encode = { it?.toString() }, decode = { Uuid.parse(it) }),
+        SettingsField(EMBEDDING_BACKEND, Settings::embeddingBackend,
+            { copy(embeddingBackend = it) }, encode = { it.name },
+            decode = { me.rerere.locallm.litert.EmbeddingBackend.valueOf(it) }),
         reasoningLevel(FAST_MODEL_REASONING_LEVEL, Settings::fastModelReasoningLevel) {
             copy(fastModelReasoningLevel = it)
         },

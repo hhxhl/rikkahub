@@ -23,6 +23,8 @@ import java.io.File
  * Independent, text-only embedding runtime. Never owns or modifies the generation
  * engine or its Conversation. The owner must call unload when disposing its scope.
  */
+enum class EmbeddingBackend { CPU, GPU }
+
 class LiteRtEmbeddingRuntime(
     private val scope: CoroutineScope,
     private val idleTimeoutMs: Long = 60_000L,
@@ -36,6 +38,7 @@ class LiteRtEmbeddingRuntime(
         val size: Long,
         val modified: Long,
         val cacheDir: String?,
+        val backend: EmbeddingBackend,
     )
 
     private data class Loaded(val key: Key, val engine: EmbeddingEngine)
@@ -45,16 +48,37 @@ class LiteRtEmbeddingRuntime(
     private var idleJob: Job? = null
     private var idleEpoch = 0L
 
+    private fun key(modelPath: String, cacheDir: String?, backend: EmbeddingBackend): Key {
+        val file = File(modelPath).canonicalFile
+        require(file.isFile && file.canRead()) { "Embedding model is not readable" }
+        return Key(file.path, file.length(), file.lastModified(), cacheDir, backend)
+    }
+
+    suspend fun preload(modelPath: String, backend: EmbeddingBackend, cacheDir: String? = null) = withContext(Dispatchers.Default) {
+        mutex.withLock {
+            idleJob?.cancel()
+            idleEpoch++
+            try {
+                acquireLocked(key(modelPath, cacheDir, backend))
+                Log.i(TAG, "embeddingPreload=ready backend=$backend")
+            } finally {
+                armIdleLocked()
+            }
+        }
+    }
+
     suspend fun embed(
         modelPath: String,
         text: String,
         cacheDir: String? = null,
-    ): FloatArray = embedBatch(modelPath, listOf(text), cacheDir).single()
+        backend: EmbeddingBackend = EmbeddingBackend.CPU,
+    ): FloatArray = embedBatch(modelPath, listOf(text), cacheDir, backend).single()
 
     suspend fun embedBatch(
         modelPath: String,
         texts: List<String>,
         cacheDir: String? = null,
+        backend: EmbeddingBackend = EmbeddingBackend.CPU,
     ): List<FloatArray> {
         val inputs = texts.toList()
         if (inputs.isEmpty()) return emptyList()
@@ -64,9 +88,7 @@ class LiteRtEmbeddingRuntime(
                 idleJob?.cancel()
                 idleEpoch++
                 try {
-                    val file = File(modelPath).canonicalFile
-                    require(file.isFile && file.canRead()) { "Embedding model is not readable" }
-                    val key = Key(file.path, file.length(), file.lastModified(), cacheDir)
+                    val key = key(modelPath, cacheDir, backend)
                     val engine = acquireLocked(key)
                     val start = SystemClock.elapsedRealtime()
                     // Synchronous native call on a worker thread: keep the mutex until
@@ -81,7 +103,7 @@ class LiteRtEmbeddingRuntime(
                         ).map { it.embedding }
                     }
                     validateEmbeddingVectors(vectors, inputs.size)
-                    Log.i(TAG, "perf: embeddingMs=${SystemClock.elapsedRealtime() - start} batch=${inputs.size} dimension=${vectors.first().size} processPssKb=${Debug.getPss()}")
+                    Log.i(TAG, "perf: embeddingMs=${SystemClock.elapsedRealtime() - start} backend=${key.backend} batch=${inputs.size} dimension=${vectors.first().size} processPssKb=${Debug.getPss()}")
                     vectors
                 } finally {
                     armIdleLocked()
@@ -107,7 +129,10 @@ class LiteRtEmbeddingRuntime(
         val engine = EmbeddingEngine(
             EmbeddingEngineConfig(
                 modelPath = key.path,
-                backend = Backend.CPU(),
+                backend = when (key.backend) {
+                    EmbeddingBackend.CPU -> Backend.CPU()
+                    EmbeddingBackend.GPU -> Backend.GPU()
+                },
                 cacheDir = key.cacheDir,
             ),
         )
@@ -121,10 +146,11 @@ class LiteRtEmbeddingRuntime(
                     failure.addSuppressed(closeFailure)
                 }
             }
+            Log.e(TAG, "Embedding initialization failed backend=${key.backend}", failure)
             throw failure
         }
         loaded = Loaded(key, engine)
-        Log.i(TAG, "perf: embeddingInitMs=${SystemClock.elapsedRealtime() - start} backend=CPU processPssBeforeKb=$beforePss processPssAfterKb=${Debug.getPss()}")
+        Log.i(TAG, "perf: embeddingInitMs=${SystemClock.elapsedRealtime() - start} backend=${key.backend} processPssBeforeKb=$beforePss processPssAfterKb=${Debug.getPss()}")
         return engine
     }
 
