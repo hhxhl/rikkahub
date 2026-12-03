@@ -582,7 +582,7 @@ class LiteRtProvider(
                 // call grammar so Gemma actually invokes runTool(...) via the bridge
                 // instead of producing free-form "I can't do that" text. OFF for plain
                 // chat turns to avoid biasing normal language.
-                constrainedDecoding = nativeTools.isNotEmpty(),
+                constrainedDecoding = nativeTools.isNotEmpty() && runtimeSettings.constrainedDecoding,
                 topK = config.topK,
                 topP = params.topP?.toDouble() ?: config.topP,
                 temperature = params.temperature?.toDouble() ?: config.temperature,

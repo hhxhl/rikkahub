@@ -26,6 +26,7 @@ data class LiteRtRuntimeSettings(
     val idleTeardownMinutes: Int = 5,
     val toolBudgetPercent: Int = 50,
     val decoding: LiteRtDecodingSettings = LiteRtDecodingSettings(),
+    val constrainedDecoding: Boolean = true,
 )
 
 /**
@@ -218,6 +219,7 @@ class LocalRuntimePreferences(private val context: Context) {
                 toolEnableThresholdTokens = values[toolEnableThresholdTokensKey(runtime)] ?: 1280,
                 toolBudgetPercent = values[toolBudgetPercentKey(runtime)] ?: 50,
                 idleTeardownMinutes = values[idleTeardownMinutesKey(runtime)] ?: 5,
+                constrainedDecoding = values[constrainedDecodingKey(runtime)] ?: true,
                 decoding = LiteRtDecodingSettings(
                     repetitionPenalty = values[repetitionPenaltyKey(runtime)] ?: 1.1f,
                     presencePenalty = values[presencePenaltyKey(runtime)] ?: 0f,
@@ -250,6 +252,7 @@ class LocalRuntimePreferences(private val context: Context) {
             values[toolEnableThresholdTokensKey(runtime)] = settings.toolEnableThresholdTokens
             values[toolBudgetPercentKey(runtime)] = settings.toolBudgetPercent
             values[idleTeardownMinutesKey(runtime)] = settings.idleTeardownMinutes
+            values[constrainedDecodingKey(runtime)] = settings.constrainedDecoding
             values[repetitionPenaltyKey(runtime)] = settings.decoding.repetitionPenalty
             values[presencePenaltyKey(runtime)] = settings.decoding.presencePenalty
             values[frequencyPenaltyKey(runtime)] = settings.decoding.frequencyPenalty
@@ -258,6 +261,9 @@ class LocalRuntimePreferences(private val context: Context) {
             values[ngramWindowKey(runtime)] = settings.decoding.ngramWindowSize
         }
     }
+
+    private fun constrainedDecodingKey(runtime: LocalRuntime) =
+        booleanPreferencesKey("constrained_decoding_${runtime.displayName}")
 
     private fun repetitionPenaltyKey(runtime: LocalRuntime) =
         floatPreferencesKey("repetition_penalty_${runtime.displayName}")

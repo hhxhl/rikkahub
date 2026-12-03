@@ -815,6 +815,9 @@ class LiteRtRuntime(
         if (isVisionExecutorError(msg)) {
             return LiteRtVisionUnavailableException(modelPath, t)
         }
+        if (msg.contains("Constrained decoding is not supported", ignoreCase = true)) {
+            return IllegalStateException("This model does not support constrained decoding. Disable constrained decoding in LiteRT runtime settings.", t)
+        }
         val isCorrupt =
             msg.contains("Invalid magic number", ignoreCase = true) ||
             msg.contains("Failed to decompress", ignoreCase = true) ||

@@ -22,6 +22,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -141,6 +142,7 @@ fun ProviderConfigureLiteRT(
     var reservePercentField by remember(runSettings) { mutableStateOf((runSettings?.responseReservePercent ?: 25).toString()) }
     var toolBudgetPercentField by remember(runSettings) { mutableStateOf((runSettings?.toolBudgetPercent ?: 50).toString()) }
     var toolThresholdField by remember(runSettings) { mutableStateOf((runSettings?.toolEnableThresholdTokens ?: 1280).toString()) }
+    var constrainedDecoding by remember(runSettings) { mutableStateOf(runSettings?.constrainedDecoding ?: true) }
     var idleMinutesField by remember(runSettings) { mutableStateOf((runSettings?.idleTeardownMinutes ?: 5).toString()) }
     var repetitionField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.repetitionPenalty ?: 1.1f).toString()) }
     var presenceField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.presencePenalty ?: 0f).toString()) }
@@ -306,6 +308,18 @@ fun ProviderConfigureLiteRT(
                 enabled = !busy && runSettings != null,
             )
             HorizontalDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("约束解码", style = MaterialTheme.typography.titleSmall)
+                    Text("约束原生工具调用的输出格式。模型不支持时请关闭；关闭不禁用工具调用。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = constrainedDecoding, onCheckedChange = { constrainedDecoding = it }, enabled = !busy && runSettings != null)
+            }
+            HorizontalDivider()
             LiteRtNumericSettingRow(
                 title = "模型空闲释放时间",
                 description = "空闲达到该时间后释放模型与 KV Cache；0 表示不自动释放。",
@@ -426,6 +440,7 @@ fun ProviderConfigureLiteRT(
                                 responseReservePercent = reservePercent,
                                 toolEnableThresholdTokens = toolThreshold,
                                 toolBudgetPercent = toolBudgetPercent,
+                                constrainedDecoding = constrainedDecoding,
                                 idleTeardownMinutes = idleMinutes,
                                 decoding = LiteRtDecodingSettings(
                                     repetitionPenalty = repetition,
