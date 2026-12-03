@@ -134,6 +134,7 @@ val appModule = module {
             memoryRepository = get(),
             templateTransformer = get(),
             workspaceRepository = get(),
+            knowledgeRepository = get(),
         )
     }
 

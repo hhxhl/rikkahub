@@ -123,7 +123,10 @@ class KnowledgeStore(context: Context, databaseName: String? = "local_knowledge.
         }
     }
 
-    internal suspend fun search(library: String, query: String, model: String?, vector: FloatArray?, mode: KnowledgeSearchMode, limit: Int, minCosine: Double): List<KnowledgeHit> = withContext(Dispatchers.IO) {
+    internal suspend fun search(library: String, query: String, model: String?, vector: FloatArray?, mode: KnowledgeSearchMode, limit: Int, minCosine: Double): List<KnowledgeHit> = search(setOf(library), query, model, vector, mode, limit, minCosine)
+
+    internal suspend fun search(libraries: Set<String>, query: String, model: String?, vector: FloatArray?, mode: KnowledgeSearchMode, limit: Int, minCosine: Double): List<KnowledgeHit> = withContext(Dispatchers.IO) {
+        if (libraries.isEmpty()) return@withContext emptyList()
         require(limit in 1..100 && minCosine in 0.0..1.0)
         val terms = lexicalTerms(query).distinct().take(64)
         val termSet = terms.toSet()
@@ -135,10 +138,11 @@ class KnowledgeStore(context: Context, databaseName: String? = "local_knowledge.
         // Use FTS to select lexical candidates; semantic candidates are streamed, not loaded into RAM.
         val match = terms.joinToString(" OR ") { "\"" + it.replace("\"", "\"\"") + "\"" }
         val conditions = mutableListOf<String>()
-        val args = mutableListOf(library)
+        val args = libraries.sorted().toMutableList()
+        val libraryPlaceholders = libraries.joinToString(",") { "?" }
         if (keyword) { conditions += "c.id IN (SELECT docid FROM chunk_fts WHERE chunk_fts MATCH ?)"; args += match }
         if (semantic) { conditions += "((d.model=? OR substr(d.model,1,length(?)+7)=? || ':title=') AND c.vector IS NOT NULL)"; args += checkNotNull(model); args += model; args += model }
-        val sql = "SELECT c.document,c.ordinal,c.body,c.vector,d.model FROM chunks c JOIN documents d ON c.document=d.id WHERE d.library=? AND (" + conditions.joinToString(" OR ") + ")"
+        val sql = "SELECT c.document,c.ordinal,c.body,c.vector,d.model FROM chunks c JOIN documents d ON c.document=d.id WHERE d.library IN ($libraryPlaceholders) AND (" + conditions.joinToString(" OR ") + ")"
         var candidates = 0
         var rejected = 0
         var maxCosine = -1.0

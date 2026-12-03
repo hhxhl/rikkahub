@@ -189,6 +189,9 @@ class LiteRtProvider(
         )
     }
 
+    suspend fun knowledgeInputCapacity(modelId: String): Int =
+        promptTokenBudget(contextCapacity(modelId), prefs.liteRtRuntimeSettings(LocalRuntime.LiteRT).responseReservePercent)
+
     override suspend fun listModels(providerSetting: ProviderSetting.LiteRtLocal): List<Model> {
         val installed = prefs.installedModels(LocalRuntime.LiteRT)
         return installed.mapNotNull { (fileName, path) ->

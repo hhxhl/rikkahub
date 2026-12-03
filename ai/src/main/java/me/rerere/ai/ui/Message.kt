@@ -46,6 +46,8 @@ data class UIMessage(
     val unavailableToolNames: List<String> = emptyList(),
     val requestedToolCount: Int? = null,
     val declaredToolCount: Int? = null,
+    // null: not prepared; empty: prepared without a hit. Never rendered in the chat UI.
+    val knowledgeContext: String? = null,
 ) {
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {
         val text = "[${role.name}]: " + parts.joinToString(separator = "\n") { part ->

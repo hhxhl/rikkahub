@@ -68,7 +68,11 @@ class KnowledgeRepository(
     }
 
     suspend fun search(library: String, query: String, mode: KnowledgeSearchMode = KnowledgeSearchMode.HYBRID, limit: Int = 3, minCosine: Double = 0.65): List<KnowledgeHit> {
-        if (query.isBlank()) return emptyList()
+        return search(setOf(library), query, mode, limit, minCosine)
+    }
+
+    suspend fun search(libraries: Set<String>, query: String, mode: KnowledgeSearchMode, limit: Int, minCosine: Double): List<KnowledgeHit> {
+        if (query.isBlank() || libraries.isEmpty()) return emptyList()
         val started = android.os.SystemClock.elapsedRealtime()
         val model = if (mode == KnowledgeSearchMode.KEYWORD) null else selected()
         val vector = try {
@@ -83,7 +87,7 @@ class KnowledgeRepository(
             null
         }
         val sqlStart = android.os.SystemClock.elapsedRealtime()
-        return store.search(library, query, model?.identity, vector, mode, limit, minCosine).also {
+        return store.search(libraries, query, model?.identity, vector, mode, limit, minCosine).also {
             val end = android.os.SystemClock.elapsedRealtime()
             Log.i("KnowledgeRepository", "perf: mode=$mode hits=${it.size} vectorMs=${sqlStart-started} sqliteMs=${end-sqlStart} totalMs=${end-started} threshold=$minCosine")
         }

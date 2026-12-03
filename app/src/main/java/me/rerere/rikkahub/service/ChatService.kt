@@ -758,6 +758,13 @@ class ChatService(
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
             val turn = requestFactory.createContext(settings, conversation)
+            requestFactory.prepareKnowledge(turn, target.history)?.let { prepared ->
+                val node = conversation.getMessageNodeByMessageId(prepared.id)
+                if (node != null) {
+                    val updated = session.update { latest -> latest.upsertMessage(node.id, prepared) }
+                    target = replyTargetOf(updated, regenerateNodeId)
+                }
+            }
             senderName = if (turn.assistant.useAssistantAvatar) {
                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
             } else {
