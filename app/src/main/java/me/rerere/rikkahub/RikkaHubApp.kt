@@ -81,7 +81,7 @@ class RikkaHubApp : Application() {
             modules(appModule, viewModelModule, dataSourceModule, repositoryModule)
         }
         get<AppScope>().launch {
-            get<me.rerere.rikkahub.data.knowledge.KnowledgeRepository>().observePreload()
+            get<me.rerere.rikkahub.data.knowledge.KnowledgeRepository>().observeSelection()
         }
         this.createNotificationChannel()
 

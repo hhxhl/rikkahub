@@ -1,6 +1,8 @@
 package me.rerere.rikkahub.data.knowledge
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import me.rerere.rikkahub.AppScope
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
@@ -47,16 +49,35 @@ class KnowledgeRepository(
         return ModelFile(file.path, "$version:${file.path}:${file.length()}:${file.lastModified()}", gemma, config.embeddingBackend)
     }
 
-    suspend fun observePreload() = withContext(Dispatchers.IO) {
+    fun preloadForChat(scope: AppScope) {
+        scope.launch(Dispatchers.IO) {
+            try {
+                val model = selected() ?: return@launch
+                runtime.preload(model.path, model.backend)
+                if (selected() != model) invalidateSelection()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("KnowledgeRepository", "Embedding preload failed", e)
+            }
+        }
+    }
+
+    private suspend fun invalidateSelection() {
+        val model = selected()
+        runtime.invalidateUnless(model?.path, model?.backend)
+    }
+
+    suspend fun observeSelection() = withContext(Dispatchers.IO) {
         combine(settings.settingsFlow.filter { !it.init }, prefs.installedModelsFlow(LocalRuntime.LiteRT)) { config, installed ->
             resolve(config, installed)
         }.distinctUntilChanged().collect { model ->
             try {
-                if (model == null) runtime.unload() else runtime.preload(model.path, model.backend)
+                invalidateSelection()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e("KnowledgeRepository", "Embedding preload failed backend=${model?.backend}", e)
+                Log.e("KnowledgeRepository", "Embedding selection invalidation failed backend=${model?.backend}", e)
             }
         }
     }

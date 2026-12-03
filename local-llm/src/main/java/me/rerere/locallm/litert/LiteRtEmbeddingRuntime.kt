@@ -112,6 +112,19 @@ class LiteRtEmbeddingRuntime(
         }
     }
 
+    suspend fun invalidateUnless(modelPath: String?, backend: EmbeddingBackend?) = withContext(Dispatchers.Default) {
+        mutex.withLock {
+            val current = loaded ?: return@withLock
+            val expected = if (modelPath != null && backend != null) key(modelPath, current.key.cacheDir, backend) else null
+            if (current.key != expected) {
+                idleJob?.cancel()
+                idleJob = null
+                idleEpoch++
+                disposeLocked()
+            }
+        }
+    }
+
     suspend fun unload() = withContext(Dispatchers.Default + NonCancellable) {
         mutex.withLock {
             idleJob?.cancel()
