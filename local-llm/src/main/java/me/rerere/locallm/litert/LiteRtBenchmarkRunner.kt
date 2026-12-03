@@ -86,7 +86,10 @@ class LiteRtBenchmarkRunner(
         // The native benchmark does not know our EngineConfig clamp. In particular,
         // requesting more than a baked ekvNNNN cache may crash JNI instead of throwing.
         val config = LiteRtModelMetadata.runtimeConfig(modelFile, modelId)
-        val ceiling = LiteRtModelFile.resolveContextCeiling(modelFile, modelId, config) ?: config.maxTokens
+        // Native benchmark has its own allocation policy; do not expand its previous
+        // safe budget merely because chat supports an explicit dynamic-context override.
+        val limits = LiteRtModelFile.resolveContextLimits(modelFile, modelId, config)
+        val ceiling = limits.defaultTokens ?: limits.ceiling ?: config.maxTokens
         require(prefillTokens.toLong() + decodeTokens + 32L <= ceiling) {
             "Prefill + decode + 32 must fit the model's $ceiling-token safe context"
         }

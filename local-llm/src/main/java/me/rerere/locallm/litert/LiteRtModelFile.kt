@@ -98,24 +98,35 @@ internal object LiteRtModelFile {
     }.getOrNull()
 
     /**
-     * Prefer SDK model inspection. In 0.20.0 maxContextTokens() can be the metadata
-     * default, rather than a physical KV ceiling (even for static graphs). Therefore
-     * never enlarge that reported capacity based only on a filename or catalog.
-     * An explicit export marker or a known smaller static catalog limit remains a
-     * conservative upper bound. The legacy header reader is a fallback only.
+     * SDK 0.20.0 reports a default allocation, not necessarily the physical ceiling.
+     * Only expand beyond that default when the graph is explicitly dynamic and an
+     * independently known catalog ceiling exists. Baked export markers stay conservative.
      */
-    fun resolveContextCeiling(file: File, modelFile: String, config: LiteRtModelConfig): Int? {
+    internal data class ContextLimits(val ceiling: Int?, val defaultTokens: Int?)
+
+    fun resolveContextCeiling(file: File, modelFile: String, config: LiteRtModelConfig): Int? =
+        resolveContextLimits(file, modelFile, config).ceiling
+
+    fun resolveContextLimits(file: File, modelFile: String, config: LiteRtModelConfig): ContextLimits {
         val packaged = LiteRtModelDefaults.contextCeilingFromFileName(file.name)
             ?: LiteRtModelDefaults.contextCeilingFromFileName(modelFile)
         val info = LiteRtModelMetadata.inspect(file)
         val native = info?.ceiling
         val legacy = if (native == null && packaged == null) readDeclaredMaxTokens(file) else null
         val ceiling = selectContextCeiling(native, info?.dynamicContext, packaged, legacy, config.maxContextLength)
-        if (native != null && ceiling != native) {
-            Log.i(TAG, "SDK context=$native, dynamic=${info?.dynamicContext}, export=$packaged, " +
-                "catalog=${config.maxContextLength}; conservative context=$ceiling for ${file.name}")
+        val defaultTokens = selectDefaultContextTokens(native, info?.dynamicContext, ceiling)
+        if (info != null) {
+            Log.i(TAG, "context limits: model=${file.name} sdk=$native dynamic=${info.dynamicContext} " +
+                "export=$packaged catalog=${config.maxContextLength} default=$defaultTokens ceiling=$ceiling")
         }
-        return ceiling
+        return ContextLimits(ceiling, defaultTokens)
+    }
+
+    internal fun selectDefaultContextTokens(native: Int?, dynamic: Boolean?, ceiling: Int?): Int? {
+        val sdk = native?.takeIf { it in PLAUSIBLE_TOKENS }
+        return if (dynamic == true && sdk != null) {
+            ceiling?.let { minOf(sdk, it) } ?: sdk
+        } else ceiling
     }
 
     internal fun selectContextCeiling(
@@ -128,10 +139,12 @@ internal object LiteRtModelFile {
         val sdk = native?.takeIf { it in PLAUSIBLE_TOKENS }
         val export = packaged?.takeIf { it in PLAUSIBLE_TOKENS }
         val known = catalog?.takeIf { it in PLAUSIBLE_TOKENS }
+        // The SDK's dynamic flag is determined by the graph, not its metadata default.
+        // A catalog limit alone cannot authorize expansion on a static or unknown graph.
+        // A filename export marker may represent a baked cache, so never relax it here.
+        if (dynamic == true && known != null && export == null) return known
         if (sdk != null) {
-            // On a dynamic model the SDK value is still the safe known default, not
-            // proof that any larger requested allocation is supported.
-            return listOfNotNull(sdk, export, known.takeIf { dynamic != true }).minOrNull()
+            return listOfNotNull(sdk, export, known).minOrNull()
         }
         // Historical export markers record a baked cache while field 5 may be
         // only a smaller default. Keep the existing fallback when inspection fails.

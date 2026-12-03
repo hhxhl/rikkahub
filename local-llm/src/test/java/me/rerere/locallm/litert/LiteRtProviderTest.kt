@@ -260,6 +260,19 @@ class LiteRtEngineContextTokensTest {
     }
 
     @Test
+    fun `dynamic allocation honors explicit override and otherwise uses SDK default`() {
+        val config = LiteRtModelDefaults.forModelFile("gemma-4-E2B-it.litertlm")
+        val ceiling = LiteRtModelFile.selectContextCeiling(4096, true, null, null, config.maxContextLength)
+        val defaultTokens = LiteRtModelFile.selectDefaultContextTokens(4096, true, ceiling)
+        assertEquals(4096, LiteRtProvider.configuredContextTokens(config, ceiling, null, defaultTokens))
+        assertEquals(8192, LiteRtProvider.configuredContextTokens(config, ceiling, 8192, defaultTokens))
+        assertEquals(2048, LiteRtProvider.configuredContextTokens(config, ceiling, 2048, defaultTokens))
+        assertEquals(32768, LiteRtProvider.configuredContextTokens(config, ceiling, 65536, defaultTokens))
+        val staticCeiling = LiteRtModelFile.selectContextCeiling(4096, false, null, null, 32768)
+        assertEquals(4096, LiteRtProvider.configuredContextTokens(config, staticCeiling, 8192, 4096))
+    }
+
+    @Test
     fun `the allocation wins when the file ceiling is higher`() {
         // gemma-4-E2B: catalog allocates 4096, the file could hold 32768.
         assertEquals(4096, LiteRtProvider.engineContextTokens(4096, 32768))

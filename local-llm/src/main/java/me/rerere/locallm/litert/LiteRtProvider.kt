@@ -183,9 +183,9 @@ class LiteRtProvider(
         val file = java.io.File(path)
         require(file.isFile) { "Model file is unavailable" }
         val config = LiteRtModelMetadata.runtimeConfig(file, modelId)
+        val limits = LiteRtModelFile.resolveContextLimits(file, modelId, config)
         return configuredContextTokens(
-            config, LiteRtModelFile.resolveContextCeiling(file, modelId, config),
-            prefs.maxNumTokensOverride(LocalRuntime.LiteRT),
+            config, limits.ceiling, prefs.maxNumTokensOverride(LocalRuntime.LiteRT), limits.defaultTokens,
         )
     }
 
@@ -282,15 +282,22 @@ class LiteRtProvider(
         // execution thread, nothing catchable, process gone. The comment that used to sit
         // here claimed "the underlying KV cache size still caps it" — it does not, and
         // that assumption is what let a 32000-token setting reach a 2048-token model.
-        val contextCeiling = LiteRtModelFile.resolveContextCeiling(
+        val contextLimits = LiteRtModelFile.resolveContextLimits(
             java.io.File(modelPath), params.model.modelId, config,
         )
+        val contextCeiling = contextLimits.ceiling
 
         // User-set max-context override: never beyond the identified file cache ceiling.
         val runtimeSettings = prefs.liteRtRuntimeSettings(LocalRuntime.LiteRT)
         val maxNumTokensOverride = runtimeSettings.maxNumTokensOverride
-        val requestedMaxNumTokens = maxNumTokensOverride ?: contextCeiling?.coerceAtMost(32768) ?: config.maxTokens
-        val effectiveMaxNumTokens = configuredContextTokens(config, contextCeiling, maxNumTokensOverride)
+        val requestedMaxNumTokens = maxNumTokensOverride
+            ?: (contextLimits.defaultTokens ?: contextCeiling ?: config.maxTokens).coerceAtMost(32768)
+        val effectiveMaxNumTokens = configuredContextTokens(
+            config, contextCeiling, maxNumTokensOverride, contextLimits.defaultTokens,
+        )
+        Log.i(TAG, "context allocation: model=${params.model.modelId} requested=$requestedMaxNumTokens " +
+            "override=$maxNumTokensOverride default=${contextLimits.defaultTokens} " +
+            "ceiling=$contextCeiling effective=$effectiveMaxNumTokens")
         require(promptTokenBudget(effectiveMaxNumTokens, runtimeSettings.responseReservePercent) > 0) {
             "The selected LiteRT context leaves no input budget; increase context or reduce response reserve."
         }
@@ -298,8 +305,7 @@ class LiteRtProvider(
             Log.w(
                 TAG,
                 "clamped maxNumTokens $requestedMaxNumTokens -> $effectiveMaxNumTokens for " +
-                    "${params.model.modelId}: the model cannot hold more than its declared " +
-                    "ceiling, and asking for more faults the native executor",
+                    "${params.model.modelId}: exceeds the verified safe context limit",
             )
         }
 
@@ -1007,9 +1013,11 @@ class LiteRtProvider(
          * this one number, so the prompt can never be built for a context larger than the
          * engine that receives it.
          */
-        internal fun configuredContextTokens(config: LiteRtModelConfig, ceiling: Int?, override: Int?): Int {
+        internal fun configuredContextTokens(
+            config: LiteRtModelConfig, ceiling: Int?, override: Int?, defaultTokens: Int? = null,
+        ): Int {
             val safeCeiling = (ceiling ?: config.maxTokens).coerceAtMost(32768)
-            return minOf(override ?: safeCeiling, safeCeiling)
+            return minOf(override ?: defaultTokens ?: safeCeiling, safeCeiling)
         }
 
         internal fun engineContextTokens(requestedMaxTokens: Int, contextCeiling: Int?): Int =

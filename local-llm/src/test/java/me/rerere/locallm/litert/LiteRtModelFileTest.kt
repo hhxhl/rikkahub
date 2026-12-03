@@ -89,6 +89,18 @@ class LiteRtModelFileTest {
     }
 
     @Test
+    fun `known dynamic graph separates SDK default from catalog ceiling`() {
+        val ceiling = LiteRtModelFile.selectContextCeiling(4096, true, null, null, 32768)
+        assertEquals(32768, ceiling)
+        assertEquals(4096, LiteRtModelFile.selectDefaultContextTokens(4096, true, ceiling))
+        assertEquals(4096, LiteRtModelFile.selectContextCeiling(4096, false, null, null, 32768))
+        assertEquals(4096, LiteRtModelFile.selectContextCeiling(4096, null, null, null, 32768))
+        assertEquals(4096, LiteRtModelFile.selectContextCeiling(4096, true, null, null, null))
+        assertEquals(1280, LiteRtModelFile.selectContextCeiling(4096, true, 1280, null, 32768))
+        assertEquals(2048, LiteRtModelFile.selectDefaultContextTokens(4096, true, 2048))
+    }
+
+    @Test
     fun `reads the ceiling a file declares`() {
         // The shape of qwen3_0_6b_mixed_int4: sampler params, then field 5, then template.
         val metadata = bytesField(4, byteArrayOf(0x08, 0x02)) +

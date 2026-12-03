@@ -68,11 +68,11 @@ class LiteRtPreloader(
             ?: return LiteRtRuntime.PreloadResult.FAILED
         if (!File(path).isFile) return LiteRtRuntime.PreloadResult.FAILED
         val config = LiteRtModelMetadata.runtimeConfig(File(path), modelFile)
-        val contextCeiling = LiteRtModelFile.resolveContextCeiling(
-            File(path), modelFile, config,
-        )
+        val limits = LiteRtModelFile.resolveContextLimits(File(path), modelFile, config)
         val settings = prefs.liteRtRuntimeSettings(LocalRuntime.LiteRT)
-        val tokens = LiteRtProvider.configuredContextTokens(config, contextCeiling, settings.maxNumTokensOverride)
+        val tokens = LiteRtProvider.configuredContextTokens(
+            config, limits.ceiling, settings.maxNumTokensOverride, limits.defaultTokens,
+        )
         if (tokens <= 352) return LiteRtRuntime.PreloadResult.FAILED
         val imageSupport = settings.visionEnabled && config.supportsImage && config.visionAccelerator != null
         return runtime.preloadEngine(
