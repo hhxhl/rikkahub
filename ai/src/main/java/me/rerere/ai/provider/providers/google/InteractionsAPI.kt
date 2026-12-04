@@ -281,11 +281,15 @@ internal class InteractionsAPI(
                                 serverHeaders.forEach { (name, value) -> put(name, value) }
                             })
                         }
-                        if (server.allowedTools.isNotEmpty()) {
+                        if (server.allowedTools != null) {
                             if (vertexAI) {
                                 put("allowed_tools", buildJsonObject {
-                                    put("mode", "auto")
-                                    putJsonArray("tools") { server.allowedTools.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+                                    put("mode", if (server.allowedTools.isEmpty()) "none" else "auto")
+                                    if (server.allowedTools.isNotEmpty()) {
+                                        putJsonArray("tools") {
+                                            server.allowedTools.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                                        }
+                                    }
                                 })
                             } else {
                                 putJsonArray("allowed_tools") {
