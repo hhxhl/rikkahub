@@ -16,6 +16,7 @@ import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.RemoteMcpTool
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.stream.SseEvent
 import me.rerere.ai.ui.GoogleInteractionsMetadata
@@ -112,6 +113,58 @@ class InteractionsApiTest {
 
         // Gemini API 的 Interactions 不接受 safety_settings
         assertFalse(body.containsKey("safety_settings"))
+    }
+
+    @Test
+    fun `request body serializes Google Hosted MCP with server headers and allowlist`() {
+        val body = api.buildRequestBody(
+            messages = listOf(UIMessage.user("Read the repository")),
+            params = TextGenerationParams(
+                model = Model(modelId = "gemini-4-hydrogen"),
+                remoteMcpTools = listOf(
+                    RemoteMcpTool(
+                        label = "github",
+                        url = "https://api.githubcopilot.com/mcp/",
+                        headers = mapOf("X-Client" to "rikkahub"),
+                        authorization = "secret-token",
+                        allowedTools = listOf("search_repositories", "get_file_contents"),
+                    )
+                ),
+            ),
+            stream = false,
+        )
+        val mcp = body["tools"]!!.jsonArray.single().jsonObject
+        assertEquals("mcp_server", mcp["type"]!!.jsonPrimitive.content)
+        assertEquals("github", mcp["name"]!!.jsonPrimitive.content)
+        assertEquals("https://api.githubcopilot.com/mcp/", mcp["url"]!!.jsonPrimitive.content)
+        assertEquals("Bearer secret-token", mcp["headers"]!!.jsonObject["Authorization"]!!.jsonPrimitive.content)
+        assertEquals("rikkahub", mcp["headers"]!!.jsonObject["X-Client"]!!.jsonPrimitive.content)
+        assertEquals(
+            listOf("search_repositories", "get_file_contents"),
+            mcp["allowed_tools"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
+    }
+
+    @Test
+    fun `Vertex Hosted MCP uses Vertex allowed tools shape`() {
+        val body = api.buildRequestBody(
+            messages = listOf(UIMessage.user("Read the repository")),
+            params = TextGenerationParams(
+                model = Model(modelId = "gemini-4-hydrogen"),
+                remoteMcpTools = listOf(
+                    RemoteMcpTool(
+                        label = "github",
+                        url = "https://api.githubcopilot.com/mcp/",
+                        allowedTools = listOf("search_repositories"),
+                    )
+                ),
+            ),
+            stream = false,
+            vertexAI = true,
+        )
+        val allowed = body["tools"]!!.jsonArray.single().jsonObject["allowed_tools"]!!.jsonObject
+        assertEquals("auto", allowed["mode"]!!.jsonPrimitive.content)
+        assertEquals(listOf("search_repositories"), allowed["tools"]!!.jsonArray.map { it.jsonPrimitive.content })
     }
 
     @Test
@@ -269,6 +322,34 @@ class InteractionsApiTest {
         val input = api.buildInput(listOf(assistant)).map { it.jsonObject }
 
         assertEquals(listOf("model_output"), input.map { it["type"]!!.jsonPrimitive.content })
+    }
+
+    @Test
+    fun `non-streaming MCP server steps preserve tool and server names`() {
+        val result = api.parseInteraction(
+            json.parseToJsonElement(
+                """
+                {
+                  "id": "int_mcp",
+                  "status": "completed",
+                  "model": "gemini-4-hydrogen",
+                  "steps": [
+                    {"type":"mcp_server_tool_call","id":"call_1","name":"search_repositories","server_name":"github","arguments":{"query":"rikkahub"},"signature":"call_sig"},
+                    {"type":"mcp_server_tool_result","call_id":"call_1","name":"search_repositories","server_name":"github","result":"found","signature":"result_sig"}
+                  ]
+                }
+                """.trimIndent()
+            ).jsonObject
+        )
+        val serverTool = result.message.parts.single() as UIMessagePart.ServerTool
+        assertEquals("call_1", serverTool.toolCallId)
+        assertEquals("search_repositories", serverTool.toolName)
+        assertEquals("rikkahub", serverTool.input!!.jsonObject["query"]!!.jsonPrimitive.content)
+        val metadata = serverTool.metadataAs<ServerToolMetadata>()!!
+        assertEquals("github", metadata.call!!["server_name"]!!.jsonPrimitive.content)
+        assertEquals("search_repositories", metadata.result!!["name"]!!.jsonPrimitive.content)
+        val replayed = api.buildInput(listOf(result.message)).single().jsonObject
+        assertEquals("mcp_server_tool_call", replayed["type"]!!.jsonPrimitive.content)
     }
 
     @Test
