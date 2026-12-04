@@ -272,7 +272,7 @@ internal class InteractionsAPI(
                         put("type", "mcp_server")
                         put("name", server.label)
                         put("url", server.url)
-                        val serverHeaders = buildMap {
+                        val serverHeaders = buildMap<String, String> {
                             putAll(server.headers)
                             server.authorization?.let { put("Authorization", "Bearer $it") }
                         }
