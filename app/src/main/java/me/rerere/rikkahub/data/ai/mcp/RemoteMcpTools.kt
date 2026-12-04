@@ -53,7 +53,7 @@ internal fun remoteMcpTools(
 
     val names = enabled.map { it.commonOptions.name }
     if (isGoogleInteractions) {
-        require(names.all { it.matches(Regex("[a-z0-9_]{1,64}")) } && names.distinct().size == names.size) {
+        require(names.all { it.matches(Regex("[a-z0-9_]+")) } && names.distinct().size == names.size) {
             "Google Interactions MCP server names must be unique lowercase letters, digits or underscores (snake_case)."
         }
     } else {
