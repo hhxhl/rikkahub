@@ -192,6 +192,43 @@ class InteractionsApiTest {
     }
 
     @Test
+    fun `empty Hosted MCP allowlist explicitly denies all tools`() {
+        val body = api.buildRequestBody(
+            messages = listOf(UIMessage.user("do not call tools")),
+            params = TextGenerationParams(
+                model = Model(modelId = "gemini-4-hydrogen"),
+                remoteMcpTools = listOf(
+                    RemoteMcpTool(
+                        label = "github",
+                        url = "https://example.com/mcp",
+                        allowedTools = emptyList(),
+                    )
+                ),
+            ),
+            stream = false,
+        )
+        assertTrue(body["tools"]!!.jsonArray.single().jsonObject["allowed_tools"]!!.jsonArray.isEmpty())
+
+        val vertexBody = api.buildRequestBody(
+            messages = listOf(UIMessage.user("do not call tools")),
+            params = TextGenerationParams(
+                model = Model(modelId = "gemini-4-hydrogen"),
+                remoteMcpTools = listOf(
+                    RemoteMcpTool(
+                        label = "github",
+                        url = "https://example.com/mcp",
+                        allowedTools = emptyList(),
+                    )
+                ),
+            ),
+            stream = false,
+            vertexAI = true,
+        )
+        val vertexAllowed = vertexBody["tools"]!!.jsonArray.single().jsonObject["allowed_tools"]!!.jsonObject
+        assertEquals("none", vertexAllowed["mode"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun `reasoning level maps to thinking level only`() {
         fun thinkingLevel(modelId: String, level: ReasoningLevel) = api.buildRequestBody(
             messages = listOf(UIMessage.user("hi")),
