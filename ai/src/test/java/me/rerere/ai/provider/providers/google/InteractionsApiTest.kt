@@ -146,6 +146,30 @@ class InteractionsApiTest {
     }
 
     @Test
+    fun `compression tool choice none suppresses all Google tools without leaking OpenAI field`() {
+        val body = api.buildRequestBody(
+            messages = listOf(UIMessage.user("summarize")),
+            params = TextGenerationParams(
+                model = Model(
+                    modelId = "gemini-4-hydrogen",
+                    abilities = listOf(ModelAbility.TOOL),
+                    tools = setOf(BuiltInTools.Search),
+                ),
+                tools = listOf(testTool()),
+                remoteMcpTools = listOf(
+                    RemoteMcpTool(label = "github", url = "https://example.com/mcp"),
+                ),
+                customBody = listOf(
+                    me.rerere.ai.provider.CustomBody("tool_choice", kotlinx.serialization.json.JsonPrimitive("none")),
+                ),
+            ),
+            stream = false,
+        )
+        assertFalse(body.containsKey("tools"))
+        assertFalse(body.containsKey("tool_choice"))
+    }
+
+    @Test
     fun `Vertex Hosted MCP uses Vertex allowed tools shape`() {
         val body = api.buildRequestBody(
             messages = listOf(UIMessage.user("Read the repository")),
