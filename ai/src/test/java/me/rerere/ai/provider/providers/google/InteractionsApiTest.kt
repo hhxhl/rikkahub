@@ -348,8 +348,13 @@ class InteractionsApiTest {
         val metadata = serverTool.metadataAs<ServerToolMetadata>()!!
         assertEquals("github", metadata.call!!["server_name"]!!.jsonPrimitive.content)
         assertEquals("search_repositories", metadata.result!!["name"]!!.jsonPrimitive.content)
-        val replayed = api.buildInput(listOf(result.message)).single().jsonObject
-        assertEquals("mcp_server_tool_call", replayed["type"]!!.jsonPrimitive.content)
+        val replayed = api.buildInput(listOf(result.message)).map { it.jsonObject }
+        assertEquals(
+            listOf("mcp_server_tool_call", "mcp_server_tool_result"),
+            replayed.map { it["type"]!!.jsonPrimitive.content },
+        )
+        assertEquals("call_1", replayed[0]["id"]!!.jsonPrimitive.content)
+        assertEquals("call_1", replayed[1]["call_id"]!!.jsonPrimitive.content)
     }
 
     @Test
