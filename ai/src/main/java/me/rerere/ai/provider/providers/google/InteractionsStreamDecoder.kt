@@ -281,7 +281,7 @@ internal class InteractionsStreamDecoder(
 
         fun serverToolStart() = StreamChunk.ServerToolStart(
             id = raw.stringOrNull("id") ?: "",
-            toolName = type.removeSuffix("_call"),
+            toolName = raw.stringOrNull("name") ?: type.removeSuffix("_call"),
             input = raw["arguments"],
             metadata = ServerToolMetadata(
                 protocol = ServerToolProtocol.GOOGLE_INTERACTIONS,
