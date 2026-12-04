@@ -100,7 +100,7 @@ internal class InteractionsAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): TextGenerationResult = withContext(Dispatchers.IO) {
-        val requestBody = buildRequestBody(messages, params, stream = false)
+        val requestBody = buildRequestBody(messages, params, stream = false, vertexAI = providerSetting.vertexAI)
         val request = buildRequest(providerSetting, params, requestBody)
 
         // await() waits for the response headers; reading the body can still block.
@@ -118,7 +118,7 @@ internal class InteractionsAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): Flow<StreamChunk> = callbackFlow {
-        val requestBody = buildRequestBody(messages, params, stream = true)
+        val requestBody = buildRequestBody(messages, params, stream = true, vertexAI = providerSetting.vertexAI)
         val request = buildRequest(providerSetting, params, requestBody)
 
 
@@ -200,6 +200,7 @@ internal class InteractionsAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams,
         stream: Boolean,
+        vertexAI: Boolean = false,
     ): JsonObject = buildJsonObject {
         put("model", params.model.modelId)
         put("stream", stream)
@@ -245,7 +246,8 @@ internal class InteractionsAPI(
                 else -> null
             }
         }
-        if (useFunctionTools || builtInTools.isNotEmpty()) {
+        val remoteMcpTools = params.remoteMcpTools
+        if (useFunctionTools || builtInTools.isNotEmpty() || remoteMcpTools.isNotEmpty()) {
             putJsonArray("tools") {
                 if (useFunctionTools) {
                     params.tools.forEach { tool ->
@@ -259,6 +261,34 @@ internal class InteractionsAPI(
                 }
                 builtInTools.forEach { type ->
                     add(buildJsonObject { put("type", type) })
+                }
+                remoteMcpTools.forEach { server ->
+                    add(buildJsonObject {
+                        put("type", "mcp_server")
+                        put("name", server.label)
+                        put("url", server.url)
+                        val serverHeaders = buildMap {
+                            putAll(server.headers)
+                            server.authorization?.let { put("Authorization", "Bearer $it") }
+                        }
+                        if (serverHeaders.isNotEmpty()) {
+                            put("headers", buildJsonObject {
+                                serverHeaders.forEach { (name, value) -> put(name, value) }
+                            })
+                        }
+                        if (server.allowedTools.isNotEmpty()) {
+                            if (vertexAI) {
+                                put("allowed_tools", buildJsonObject {
+                                    put("mode", "auto")
+                                    putJsonArray("tools") { server.allowedTools.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+                                })
+                            } else {
+                                putJsonArray("allowed_tools") {
+                                    server.allowedTools.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                                }
+                            }
+                        }
+                    })
                 }
             }
         }
@@ -493,7 +523,7 @@ internal class InteractionsAPI(
                 isInteractionsServerToolCall(type) -> parts.add(
                     UIMessagePart.ServerTool(
                         toolCallId = step.stringOrNull("id") ?: "",
-                        toolName = type.removeSuffix("_call"),
+                        toolName = step.stringOrNull("name") ?: type.removeSuffix("_call"),
                         input = step["arguments"],
                         status = ServerToolStatus.IN_PROGRESS,
                         metadata = ServerToolMetadata(
@@ -518,7 +548,7 @@ internal class InteractionsAPI(
                         parts.add(
                             UIMessagePart.ServerTool(
                                 toolCallId = callId,
-                                toolName = type.removeSuffix("_result"),
+                                toolName = step.stringOrNull("name") ?: type.removeSuffix("_result"),
                                 output = step["result"],
                                 status = step.interactionsServerToolResultStatus(),
                                 metadata = resultMetadata,
@@ -527,6 +557,7 @@ internal class InteractionsAPI(
                     } else {
                         val existing = parts[existingIndex] as UIMessagePart.ServerTool
                         parts[existingIndex] = existing.copy(
+                            toolName = step.stringOrNull("name") ?: existing.toolName,
                             output = step["result"],
                             status = step.interactionsServerToolResultStatus(),
                             metadata = JsonObject(existing.metadata.orEmpty() + resultMetadata),
