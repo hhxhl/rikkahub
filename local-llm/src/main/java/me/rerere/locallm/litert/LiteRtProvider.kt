@@ -183,11 +183,14 @@ class LiteRtProvider(
         val file = java.io.File(path)
         require(file.isFile) { "Model file is unavailable" }
         val config = LiteRtModelMetadata.runtimeConfig(file, modelId)
+        val limits = LiteRtModelFile.resolveContextLimits(file, modelId, config)
         return configuredContextTokens(
-            config, LiteRtModelFile.resolveContextCeiling(file, modelId, config),
-            prefs.maxNumTokensOverride(LocalRuntime.LiteRT),
+            config, limits.ceiling, prefs.maxNumTokensOverride(LocalRuntime.LiteRT), limits.defaultTokens,
         )
     }
+
+    suspend fun knowledgeInputCapacity(modelId: String): Int =
+        promptTokenBudget(contextCapacity(modelId), prefs.liteRtRuntimeSettings(LocalRuntime.LiteRT).responseReservePercent)
 
     override suspend fun listModels(providerSetting: ProviderSetting.LiteRtLocal): List<Model> {
         val installed = prefs.installedModels(LocalRuntime.LiteRT)
@@ -244,6 +247,9 @@ class LiteRtProvider(
         runtime.withGenerationReservation(prefixOnly) {
         if (prefixOnly && !isPrewarmCurrent()) return@withGenerationReservation
         val installed = prefs.installedModels(LocalRuntime.LiteRT)
+        require(params.model.type == me.rerere.ai.provider.ModelType.CHAT) {
+            "Only chat models can use the LiteRT generation engine"
+        }
         val modelPath = installed[params.model.modelId]
             ?: throw IllegalStateException("Model ${params.model.modelId} not installed")
 
@@ -276,15 +282,22 @@ class LiteRtProvider(
         // execution thread, nothing catchable, process gone. The comment that used to sit
         // here claimed "the underlying KV cache size still caps it" — it does not, and
         // that assumption is what let a 32000-token setting reach a 2048-token model.
-        val contextCeiling = LiteRtModelFile.resolveContextCeiling(
+        val contextLimits = LiteRtModelFile.resolveContextLimits(
             java.io.File(modelPath), params.model.modelId, config,
         )
+        val contextCeiling = contextLimits.ceiling
 
         // User-set max-context override: never beyond the identified file cache ceiling.
         val runtimeSettings = prefs.liteRtRuntimeSettings(LocalRuntime.LiteRT)
         val maxNumTokensOverride = runtimeSettings.maxNumTokensOverride
-        val requestedMaxNumTokens = maxNumTokensOverride ?: contextCeiling?.coerceAtMost(32768) ?: config.maxTokens
-        val effectiveMaxNumTokens = configuredContextTokens(config, contextCeiling, maxNumTokensOverride)
+        val requestedMaxNumTokens = maxNumTokensOverride
+            ?: (contextLimits.defaultTokens ?: contextCeiling ?: config.maxTokens).coerceAtMost(32768)
+        val effectiveMaxNumTokens = configuredContextTokens(
+            config, contextCeiling, maxNumTokensOverride, contextLimits.defaultTokens,
+        )
+        Log.i(TAG, "context allocation: model=${params.model.modelId} requested=$requestedMaxNumTokens " +
+            "override=$maxNumTokensOverride default=${contextLimits.defaultTokens} " +
+            "ceiling=$contextCeiling effective=$effectiveMaxNumTokens")
         require(promptTokenBudget(effectiveMaxNumTokens, runtimeSettings.responseReservePercent) > 0) {
             "The selected LiteRT context leaves no input budget; increase context or reduce response reserve."
         }
@@ -292,8 +305,7 @@ class LiteRtProvider(
             Log.w(
                 TAG,
                 "clamped maxNumTokens $requestedMaxNumTokens -> $effectiveMaxNumTokens for " +
-                    "${params.model.modelId}: the model cannot hold more than its declared " +
-                    "ceiling, and asking for more faults the native executor",
+                    "${params.model.modelId}: exceeds the verified safe context limit",
             )
         }
 
@@ -359,8 +371,14 @@ class LiteRtProvider(
         var loadedRawBytes = 0L
         var loadedRawTokens = 0L
         val droppedTools = mutableListOf<String>()
-        val toolCapable = ModelAbility.TOOL in params.model.abilities ||
-            LiteRtModelMetadata.canDeclareTools(params.model.modelId, LiteRtModelMetadata.inspect(java.io.File(modelPath))?.tools)
+        val nativeToolCapability = LiteRtModelMetadata.inspect(java.io.File(modelPath))?.tools
+        val configuredToolCapability = ModelAbility.TOOL in params.model.abilities
+        val compatibleToolCapability = LiteRtModelMetadata.canDeclareTools(params.model.modelId, null)
+        val toolCapable = configuredToolCapability || nativeToolCapability == true || compatibleToolCapability
+        if (params.tools.isNotEmpty()) {
+            Log.i(TAG, "tool capability: model=${params.model.modelId} native=$nativeToolCapability " +
+                "configured=$configuredToolCapability compatibility=$compatibleToolCapability effective=$toolCapable")
+        }
         if (!toolCapable) droppedTools += params.tools.map { it.name }
         val declarations = (if (toolCapable) params.tools else emptyList()).mapNotNull { tool ->
             val declaration = LiteRtToolDeclaration(tool)
@@ -430,7 +448,7 @@ class LiteRtProvider(
         // An invalid old tool result must prevent Warm reuse but still allow the
         // cold path to request compression or safely trim complete older segments.
         val projected = trimmed.map { message ->
-            message to captureLocalBudgetFailure { message.toTurn(historyBudget, config) }
+            message to captureLocalBudgetFailure { message.toTurn(historyBudget, config.copy(supportsImage = config.supportsImage && runtimeSettings.visionEnabled, supportsAudio = config.supportsAudio && runtimeSettings.audioEnabled)) }
         }
         fun projectedTurns(entries: List<Pair<UIMessage, Result<Turn>>>): List<Turn>? {
             if (entries.any { it.second.isFailure }) return null
@@ -513,11 +531,12 @@ class LiteRtProvider(
 
         // Match Box: use the model's explicit vision configuration. A failed init is
         // reported instead of silently changing the model's capabilities.
-        val effectiveSupportImage = config.supportsImage && config.visionAccelerator != null
+        val effectiveSupportImage = runtimeSettings.visionEnabled && config.supportsImage && config.visionAccelerator != null
+        val effectiveSupportAudio = runtimeSettings.audioEnabled && config.supportsAudio
         // Prewarm only complete native text history that fits the ordinary cold budget.
         // Do not trim history, generate compression summaries, or invoke tools speculatively.
         if (prefixOnly) {
-            if (params.sessionId == null || effectiveSupportImage || config.supportsAudio ||
+            if (params.sessionId == null || effectiveSupportImage || effectiveSupportAudio ||
                 (combinedSystem.isBlank() && nativeTools.isEmpty() && trimmed.isEmpty()) ||
                 turns.size != trimmed.size || nativePrewarmHistory(turns) == null) {
                 Log.i(TAG, "perf: prefixPrewarm=skipped reason=unsupported-history-or-model")
@@ -534,7 +553,7 @@ class LiteRtProvider(
         require(effectiveSupportImage || latestUser?.parts?.none { it is UIMessagePart.Image } != false) {
             "The selected local model does not support image input"
         }
-        require(config.supportsAudio || latestUser?.parts?.none { it is UIMessagePart.Audio } != false) {
+        require(effectiveSupportAudio || latestUser?.parts?.none { it is UIMessagePart.Audio } != false) {
             "The selected local model does not support audio input"
         }
 
@@ -552,14 +571,9 @@ class LiteRtProvider(
                 preferredAccel = selectedBackend,
                 maxNumTokens = effectiveMaxNumTokens,
                 supportImage = effectiveSupportImage,
-                supportAudio = config.supportsAudio,
-                // Match Google AI Edge Gallery: speculative decoding is an explicit user
-                // opt-in (their `ConfigKeys.ENABLE_SPECULATIVE_DECODING` defaults to false).
-                // Forcing it on whenever the model file supports it has been a candidate
-                // contributor to GPU init regressions on Adreno-class devices; matching
-                // Gallery removes that variable. Re-enable if/when we expose a settings
-                // toggle and the user explicitly opts in.
-                speculativeDecoding = false,
+                supportAudio = effectiveSupportAudio,
+                speculativeDecoding = runtimeSettings.speculativeDecoding,
+                gpuUseIrModel = runtimeSettings.gpuUseIrModel,
                 visionAccelerator = config.visionAccelerator ?: "gpu",
                 systemInstructionText = combinedSystem.ifBlank { null },
                 tools = nativeTools,
@@ -570,7 +584,7 @@ class LiteRtProvider(
                 // call grammar so Gemma actually invokes runTool(...) via the bridge
                 // instead of producing free-form "I can't do that" text. OFF for plain
                 // chat turns to avoid biasing normal language.
-                constrainedDecoding = nativeTools.isNotEmpty(),
+                constrainedDecoding = nativeTools.isNotEmpty() && runtimeSettings.constrainedDecoding,
                 topK = config.topK,
                 topP = params.topP?.toDouble() ?: config.topP,
                 temperature = params.temperature?.toDouble() ?: config.temperature,
@@ -624,7 +638,7 @@ class LiteRtProvider(
         // to an engine with no vision executor crashes the native runtime (SIGSEGV in
         // liblitertlm_jni.so). See [decideImageForwarding].
         val imageDecision = decideImageForwarding(
-            modelImageCapable = config.supportsImage && config.visionAccelerator != null,
+            modelImageCapable = effectiveSupportImage,
             visionEnabledPostLoad = outcome.visionEnabled,
             userSentImages = userImageParts.isNotEmpty(),
         )
@@ -641,7 +655,7 @@ class LiteRtProvider(
             "Cannot read one or more image attachments"
         }
         val audioParts = lastUser?.parts?.filterIsInstance<UIMessagePart.Audio>().orEmpty()
-        val turnAudio: List<ByteArray> = if (config.supportsAudio) {
+        val turnAudio: List<ByteArray> = if (effectiveSupportAudio) {
             audioParts.map { it.toLiteRtAudioBytes(context) ?: error("Cannot read an audio attachment") }
         } else emptyList()
         if (turnImages.isNotEmpty() || turnAudio.isNotEmpty()) {
@@ -1000,9 +1014,11 @@ class LiteRtProvider(
          * this one number, so the prompt can never be built for a context larger than the
          * engine that receives it.
          */
-        internal fun configuredContextTokens(config: LiteRtModelConfig, ceiling: Int?, override: Int?): Int {
+        internal fun configuredContextTokens(
+            config: LiteRtModelConfig, ceiling: Int?, override: Int?, defaultTokens: Int? = null,
+        ): Int {
             val safeCeiling = (ceiling ?: config.maxTokens).coerceAtMost(32768)
-            return minOf(override ?: safeCeiling, safeCeiling)
+            return minOf(override ?: defaultTokens ?: safeCeiling, safeCeiling)
         }
 
         internal fun engineContextTokens(requestedMaxTokens: Int, contextCeiling: Int?): Int =

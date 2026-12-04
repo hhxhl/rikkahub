@@ -102,6 +102,7 @@ class ChatRequestFactory(
     private val memoryRepository: MemoryRepository,
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
+    private val knowledgeRepository: me.rerere.rikkahub.data.knowledge.KnowledgeRepository,
 ) {
     private val inputTransformers: List<InputMessageTransformer> = listOf(
         TimeReminderTransformer,
@@ -143,6 +144,45 @@ class ChatRequestFactory(
                 workspaceCwd = conversation.workspaceCwd,
             ),
         )
+    }
+
+    suspend fun prepareKnowledge(turn: ChatTurnContext, history: List<UIMessage>): UIMessage? {
+        val user = history.lastOrNull()?.takeIf {
+            it.role == MessageRole.USER && !it.isContextCheckpoint && !it.isSynthetic && !it.isNoticeOnly && it.knowledgeContext == null
+        } ?: return null
+        val assistant = turn.assistant
+        if (assistant.knowledgeBaseIds.isEmpty() || assistant.knowledgeMaxTokens <= 0 || user.toText().isBlank()) return user.copy(knowledgeContext = "")
+        return try {
+            val limit = assistant.knowledgeMaxTokens.coerceIn(0, 32768)
+            val budget = if (turn.providerSetting is ProviderSetting.LiteRtLocal) {
+                val local = providerManager.getProvider("local_litert") as LiteRtProvider
+                val cap = local.knowledgeInputCapacity(turn.model.modelId)
+                val previous = history.dropLast(1).lastOrNull { it.role == MessageRole.ASSISTANT }?.contextTokens()
+                // Prior measured occupancy is useful only before a checkpoint. Otherwise
+                // use a conservative first-turn fraction; the provider remains the final budget authority.
+                val checkpoint = history.indexOfLast { it.isContextCheckpoint }
+                val priorIndex = history.indexOfLast { it.role == MessageRole.ASSISTANT }
+                val available = if (previous != null && priorIndex > checkpoint)
+                    cap - previous - knowledgeTokens(user.toText()) - 96
+                else cap / 12 - knowledgeTokens(user.toText())
+                minOf(limit, available.coerceAtLeast(0))
+            } else minOf(limit, if (turn.model.contextLength > 0) turn.model.contextLength / 8 else limit)
+            if (budget < 32) return user.copy(knowledgeContext = "")
+            val hits = knowledgeRepository.search(
+                assistant.knowledgeBaseIds, user.toText(),
+                me.rerere.rikkahub.data.knowledge.KnowledgeSearchMode.valueOf(assistant.knowledgeSearchMode.name),
+                assistant.knowledgeTopK.coerceIn(1, 100), assistant.knowledgeMinCosine.toDouble().coerceIn(0.0, 1.0),
+                task = assistant.knowledgeTask,
+            )
+            val snapshot = buildKnowledgeSnapshot(hits.map { it.text }, budget)
+            Log.i(TAG, "knowledge: hits=${hits.size} budget=$budget injected=${knowledgeTokens(snapshot)}")
+            user.copy(knowledgeContext = snapshot)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Knowledge retrieval failed; continuing without context", e)
+            user.copy(knowledgeContext = "")
+        }
     }
 
     /** Reuse the real request builder, without running OCR or other attachment processing speculatively. */
@@ -347,7 +387,7 @@ class ChatRequestFactory(
             settings = turn.settings,
             processingStatus = processingStatus,
             workspaceCwd = turn.workspaceCwd,
-        ).expandNotices()
+        ).map { it.withKnowledgeContext() }.expandNotices()
         val params = TextGenerationParams(
             model = turn.model,
             temperature = assistant.temperature,

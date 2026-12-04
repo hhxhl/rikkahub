@@ -46,7 +46,12 @@ import java.util.Locale
 
 /** A model-scoped benchmark action displayed immediately after the NPU chip. */
 @Composable
-fun LiteRtBenchmarkTester(modelId: String, enabled: Boolean, modifier: Modifier = Modifier) {
+fun LiteRtBenchmarkTester(
+    modelId: String,
+    configuredAccelerator: String,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val runtime = koinInject<LiteRtRuntime>()
@@ -56,7 +61,7 @@ fun LiteRtBenchmarkTester(modelId: String, enabled: Boolean, modifier: Modifier 
     }
 
     var dialogOpen by remember { mutableStateOf(false) }
-    var accelerator by remember { mutableStateOf("CPU") }
+    var accelerator by remember { mutableStateOf(configuredAccelerator) }
     var prefill by remember { mutableStateOf("256") }
     var decode by remember { mutableStateOf("256") }
     var runCount by remember { mutableStateOf("3") }
@@ -87,7 +92,17 @@ fun LiteRtBenchmarkTester(modelId: String, enabled: Boolean, modifier: Modifier 
         }
     }
 
-    IconButton(onClick = { dialogOpen = true }, enabled = enabled, modifier = modifier) {
+    IconButton(onClick = {
+        // Start each new test with the model's current provider setting. A temporary
+        // override in this dialog never changes the persisted model accelerator.
+        accelerator = configuredAccelerator
+        if (result?.accelerator != accelerator) {
+            result = null
+            error = null
+            exported = false
+        }
+        dialogOpen = true
+    }, enabled = enabled && !running, modifier = modifier) {
         Icon(HugeIcons.Tools, contentDescription = stringResource(R.string.litert_benchmark_title))
     }
 
@@ -107,11 +122,20 @@ fun LiteRtBenchmarkTester(modelId: String, enabled: Boolean, modifier: Modifier 
                 ) {
                     Text(stringResource(R.string.litert_benchmark_tip))
                     Text(modelId.removeSuffix(".litertlm"))
+                    Text("模型推理后端：$configuredAccelerator；此处切换仅用于本次测试，不修改模型设置。")
+                    Text("继承模型运行设置：上下文容量、视觉/音频、推测解码、IrModel、模型默认采样和重复惩罚。测试为独立文本性能测试，不包含聊天历史、工具和知识库。")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("CPU", "GPU").forEach { backend ->
+                        LiteRtBenchmarkRunner.SUPPORTED_ACCELERATORS.forEach { backend ->
                             FilterChip(
                                 selected = accelerator == backend,
-                                onClick = { if (!running) accelerator = backend },
+                                onClick = {
+                                    if (!running && accelerator != backend) {
+                                        accelerator = backend
+                                        result = null
+                                        error = null
+                                        exported = false
+                                    }
+                                },
                                 label = { Text(backend) },
                                 enabled = !running,
                             )
@@ -148,6 +172,19 @@ fun LiteRtBenchmarkTester(modelId: String, enabled: Boolean, modifier: Modifier 
                     result?.let { stats ->
                         Text(stringResource(R.string.litert_benchmark_results))
                         Text("${stats.accelerator} · ${stats.modelName}")
+                        stats.configuration?.let { config ->
+                            val actual = stats.runs.map { it.metrics.actualContextTokens }
+                                .filter { it > 0 }.distinct().joinToString("/").ifBlank { "未报告" }
+                            Text("上下文：请求 ${config.contextTokens}t · 实际 $actual")
+                            Text("IrModel：${if (config.gpuUseIrModel) "开" else "关"} · 推测解码：${if (config.speculativeDecoding) "开" else "关"}")
+                            Text("视觉：${config.visionBackend ?: "关"} · 音频：${if (config.audioEnabled) "CPU" else "关"}")
+                            if (stats.accelerator != "NPU") {
+                                Text("Top K：${config.topK} · Top P：${config.topP} · Temperature：${config.temperature}")
+                            }
+                            val penalty = config.decoding
+                            Text("重复惩罚：${penalty.repetitionPenalty} · 存在惩罚：${penalty.presencePenalty} · 频率惩罚：${penalty.frequencyPenalty} · 窗口：${penalty.penaltyWindowSize}")
+                            if (penalty.noRepeatNgramSize > 0) Text("N-gram 限制：原生 Benchmark 接口不支持")
+                        }
                         Text(stringResource(R.string.litert_benchmark_avg,
                             formatMetric(stats.prefillTps), formatMetric(stats.decodeTps),
                             formatMetric(stats.ttftSeconds)))
@@ -178,7 +215,7 @@ fun LiteRtBenchmarkTester(modelId: String, enabled: Boolean, modifier: Modifier 
                         }) { Text(stringResource(R.string.litert_benchmark_export)) }
                     }
                     TextButton(
-                        enabled = !running && valid,
+                        enabled = !running && valid && accelerator in LiteRtBenchmarkRunner.SUPPORTED_ACCELERATORS,
                         onClick = {
                             val id = modelId
                             val prefillCount = p ?: return@TextButton

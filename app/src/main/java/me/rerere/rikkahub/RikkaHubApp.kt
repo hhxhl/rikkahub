@@ -80,6 +80,9 @@ class RikkaHubApp : Application() {
             workManagerFactory()
             modules(appModule, viewModelModule, dataSourceModule, repositoryModule)
         }
+        get<AppScope>().launch {
+            get<me.rerere.rikkahub.data.knowledge.KnowledgeRepository>().observeSelection()
+        }
         this.createNotificationChannel()
 
         // set cursor window size to 32MB

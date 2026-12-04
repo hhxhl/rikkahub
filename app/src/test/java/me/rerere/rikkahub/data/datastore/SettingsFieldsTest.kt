@@ -4,6 +4,7 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.descriptors.elementNames
+import me.rerere.locallm.litert.EmbeddingBackend
 import me.rerere.ai.core.ReasoningLevel
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.asr.ASRProviderSetting
@@ -58,6 +59,7 @@ class SettingsFieldsTest {
         assertEquals(0.9f, stored["auto_compress_threshold"])
         assertEquals("title", stored["title_prompt"])
         assertEquals("00000000-0000-0000-0000-000000000001", stored["chat_model"])
+        assertEquals("GPU", stored["embedding_backend"])
         assertEquals("LOW", stored["fast_model_reasoning_level"])
         assertEquals("""[{"id":"00000000-0000-0000-0000-000000000007","name":"tag"}]""", stored["assistant_tags"])
         assertEquals("""{"resultSize":3}""", stored["search_common"])
@@ -68,13 +70,16 @@ class SettingsFieldsTest {
         val settings = emptyPreferences().toSettings()
 
         assertEquals(DEFAULT_AUTO_MODEL_ID, settings.chatModelId)
-        assertEquals(DEFAULT_AUTO_MODEL_ID, settings.fastModelId)
-        assertEquals(DEFAULT_AUTO_MODEL_ID, settings.translateModeId)
+        assertEquals(null, settings.fastModelId)
+        assertEquals(null, settings.translateModeId)
+        assertEquals(null, settings.ocrModelId)
         assertEquals(DEFAULT_MODE_INJECTIONS, settings.modeInjections)
         assertEquals(DEFAULT_ASSISTANT_ID, settings.assistantId)
         assertEquals(DEFAULT_SYSTEM_TTS_ID, settings.selectedTTSProviderId)
         assertEquals(null, settings.selectedASRProviderId)
         assertEquals(null, settings.memoryModelId)
+        assertEquals(null, settings.embeddingModelId)
+        assertEquals(EmbeddingBackend.CPU, settings.embeddingBackend)
         assertEquals(true, settings.dynamicColor)
         assertEquals(8080, settings.webServerPort)
     }
@@ -94,6 +99,14 @@ class SettingsFieldsTest {
 
         assertFalse(SettingsStore.SELECTED_ASR_PROVIDER in preferences)
         assertEquals(null, preferences.toSettings().selectedASRProviderId)
+    }
+
+    @Test
+    fun `clearing the embedding model removes its key`() {
+        val preferences = mutablePreferencesOf().apply { putSettings(SAMPLE) }
+        preferences.putSettings(SAMPLE.copy(embeddingModelId = null), persisted = SAMPLE)
+        assertFalse(SettingsStore.EMBEDDING_MODEL in preferences)
+        assertEquals(null, preferences.toSettings().embeddingModelId)
     }
 
     @Test
@@ -122,6 +135,8 @@ private val SAMPLE = Settings(
     favoriteModels = listOf(id(30)),
     chatModelId = id(1),
     fastModelId = id(2),
+    embeddingModelId = id(32),
+    embeddingBackend = EmbeddingBackend.GPU,
     fastModelReasoningLevel = ReasoningLevel.LOW,
     memoryModelId = id(6),
     memoryModelReasoningLevel = ReasoningLevel.HIGH,
@@ -167,7 +182,6 @@ private val SAMPLE = Settings(
     webServerAccessPassword = "secret",
     webServerLocalhostOnly = true,
     backupReminderConfig = BackupReminderConfig(enabled = true),
-    sponsorAlertDismissedAt = 7,
 )
 
 private val STORED_KEYS = setOf(
@@ -180,6 +194,8 @@ private val STORED_KEYS = setOf(
     "favorite_models",
     "chat_model",
     "fast_model",
+    "embedding_model",
+    "embedding_backend",
     "fast_model_reasoning_level",
     "memory_model",
     "memory_model_reasoning_level",
@@ -222,5 +238,4 @@ private val STORED_KEYS = setOf(
     "lorebooks",
     "quick_messages",
     "backup_reminder_config",
-    "sponsor_alert_dismissed_at",
 )

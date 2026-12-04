@@ -22,6 +22,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -48,11 +49,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.locallm.LocalRuntime
 import me.rerere.locallm.LocalRuntimePreferences
 import me.rerere.locallm.ModelInstall
+import me.rerere.locallm.litert.EmbeddingBackend
 import me.rerere.locallm.litert.LiteRtCatalog
 import me.rerere.locallm.litert.LiteRtModelMetadata
 import me.rerere.locallm.litert.LiteRtRuntime
@@ -124,6 +127,7 @@ fun ProviderConfigureLiteRT(
     val context = LocalContext.current
     val prefs = koinInject<LocalRuntimePreferences>()
     val runtime = koinInject<LiteRtRuntime>()
+    val embeddingRuntime = koinInject<me.rerere.locallm.litert.LiteRtEmbeddingRuntime>()
     val settingsStore = koinInject<SettingsStore>()
     val client = koinInject<OkHttpClient>()
     val scope = rememberCoroutineScope()
@@ -140,6 +144,11 @@ fun ProviderConfigureLiteRT(
     var reservePercentField by remember(runSettings) { mutableStateOf((runSettings?.responseReservePercent ?: 25).toString()) }
     var toolBudgetPercentField by remember(runSettings) { mutableStateOf((runSettings?.toolBudgetPercent ?: 50).toString()) }
     var toolThresholdField by remember(runSettings) { mutableStateOf((runSettings?.toolEnableThresholdTokens ?: 1280).toString()) }
+    var visionEnabled by remember(runSettings) { mutableStateOf(runSettings?.visionEnabled ?: true) }
+    var audioEnabled by remember(runSettings) { mutableStateOf(runSettings?.audioEnabled ?: true) }
+    var speculativeDecoding by remember(runSettings) { mutableStateOf(runSettings?.speculativeDecoding ?: false) }
+    var gpuUseIrModel by remember(runSettings) { mutableStateOf(runSettings?.gpuUseIrModel ?: false) }
+    var constrainedDecoding by remember(runSettings) { mutableStateOf(runSettings?.constrainedDecoding ?: true) }
     var idleMinutesField by remember(runSettings) { mutableStateOf((runSettings?.idleTeardownMinutes ?: 5).toString()) }
     var repetitionField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.repetitionPenalty ?: 1.1f).toString()) }
     var presenceField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.presencePenalty ?: 0f).toString()) }
@@ -305,6 +314,50 @@ fun ProviderConfigureLiteRT(
                 enabled = !busy && runSettings != null,
             )
             HorizontalDivider()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("约束解码", style = MaterialTheme.typography.titleSmall)
+                    Text("约束原生工具调用的输出格式。模型不支持时请关闭；关闭不禁用工具调用。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = constrainedDecoding, onCheckedChange = { constrainedDecoding = it }, enabled = !busy && runSettings != null)
+            }
+            HorizontalDivider()
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("视觉输入", style = MaterialTheme.typography.titleSmall)
+                    Text("启用模型支持的视觉后端。关闭可减少初始化耗时和内存占用。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = visionEnabled, onCheckedChange = { visionEnabled = it }, enabled = !busy && runSettings != null)
+            }
+            HorizontalDivider()
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("音频输入", style = MaterialTheme.typography.titleSmall)
+                    Text("启用模型支持的音频后端。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = audioEnabled, onCheckedChange = { audioEnabled = it }, enabled = !busy && runSettings != null)
+            }
+            HorizontalDivider()
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("推测解码", style = MaterialTheme.typography.titleSmall)
+                    Text("模型支持时加速 Token 生成，可能增加初始化耗时和内存占用。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = speculativeDecoding, onCheckedChange = { speculativeDecoding = it }, enabled = !busy && runSettings != null)
+            }
+            HorizontalDivider()
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("GPU IrModel（实验性）", style = MaterialTheme.typography.titleSmall)
+                    Text("使用新的 GPU 计算图初始化管线。可能影响内存、速度和兼容性；默认关闭，出现异常时请关闭。仅 GPU 后端生效。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(checked = gpuUseIrModel, onCheckedChange = { gpuUseIrModel = it }, enabled = !busy && runSettings != null)
+            }
+            HorizontalDivider()
             LiteRtNumericSettingRow(
                 title = "模型空闲释放时间",
                 description = "空闲达到该时间后释放模型与 KV Cache；0 表示不自动释放。",
@@ -417,6 +470,9 @@ fun ProviderConfigureLiteRT(
                         val ngramWindow = ngramWindowField.toIntOrNull()
                         require(ngramWindow != null && ngramWindow >= 0) { "N-gram 历史窗口请输入非负整数" }
                         val contextChanged = runSettings?.maxNumTokensOverride != tokens
+                        val engineChanged = contextChanged || runSettings?.visionEnabled != visionEnabled ||
+                            runSettings?.audioEnabled != audioEnabled || runSettings?.speculativeDecoding != speculativeDecoding ||
+                            runSettings?.gpuUseIrModel != gpuUseIrModel
                         prefs.setLiteRtRuntimeSettings(
                             LocalRuntime.LiteRT,
                             LiteRtRuntimeSettings(
@@ -425,6 +481,11 @@ fun ProviderConfigureLiteRT(
                                 responseReservePercent = reservePercent,
                                 toolEnableThresholdTokens = toolThreshold,
                                 toolBudgetPercent = toolBudgetPercent,
+                                constrainedDecoding = constrainedDecoding,
+                                speculativeDecoding = speculativeDecoding,
+                                gpuUseIrModel = gpuUseIrModel,
+                                audioEnabled = audioEnabled,
+                                visionEnabled = visionEnabled,
                                 idleTeardownMinutes = idleMinutes,
                                 decoding = LiteRtDecodingSettings(
                                     repetitionPenalty = repetition,
@@ -440,9 +501,9 @@ fun ProviderConfigureLiteRT(
                         // changes affect prompt/tool budgeting on the next request without reloading.
                         // System-message changes invalidate the Conversation key on the
                         // next request; retention updates are observed by the runtime.
-                        if (contextChanged) runtime.closeIfLoaded()
-                        status = if (contextChanged) {
-                            "设置已保存；新上下文长度将在下次加载模型时生效"
+                        if (engineChanged) runtime.closeIfLoaded()
+                        status = if (engineChanged) {
+                            "设置已保存；新 Engine 配置将在下次加载模型时生效"
                         } else {
                             "模型运行设置已保存"
                         }
@@ -494,7 +555,8 @@ fun ProviderConfigureLiteRT(
                         enabled = !busy,
                         onClick = {
                             submit(LiteRtConfigSection.MODELS) {
-                                runtime.closeIfLoaded()
+                                if (model.type == me.rerere.ai.provider.ModelType.EMBEDDING) embeddingRuntime.unload()
+                                else runtime.closeIfLoaded()
                                 val path = installed[model.modelId]
                                 prefs.removeInstalledModel(LocalRuntime.LiteRT, model.modelId)
                                 if (path != null) {
@@ -518,7 +580,47 @@ fun ProviderConfigureLiteRT(
                         },
                     ) { Text("移除") }
                 }
-                Row(
+                if (model.type == me.rerere.ai.provider.ModelType.EMBEDDING) {
+                    val backend = EmbeddingBackend.fromStored(modelAccelerators[model.modelId])
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("推理后端", style = MaterialTheme.typography.bodySmall)
+                        EmbeddingBackend.entries.forEach { choice ->
+                            FilterChip(
+                                selected = backend == choice,
+                                onClick = {
+                                    submit(LiteRtConfigSection.MODELS) {
+                                        prefs.setModelAccelerator(LocalRuntime.LiteRT, model.modelId, choice.name)
+                                        embeddingRuntime.unload()
+                                        toaster.show("已设置 ${choice.name}，下次加载生效", type = ToastType.Success)
+                                    }
+                                },
+                                label = { Text(choice.name) },
+                                enabled = !busy && model.modelId in installed,
+                            )
+                        }
+                    }
+                    var testText by remember(model.id) { mutableStateOf("如何远程访问家庭网络？") }
+                    OutlinedTextField(value = testText, onValueChange = { testText = it }, label = { Text("测试文本") }, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(enabled = !busy && model.modelId in installed && testText.isNotBlank(), onClick = {
+                            submit(LiteRtConfigSection.MODELS) {
+                                val path = checkNotNull(installed[model.modelId])
+                                val start = android.os.SystemClock.elapsedRealtime()
+                                val selectedBackend = EmbeddingBackend.fromStored(
+                                    prefs.modelAcceleratorsFlow(LocalRuntime.LiteRT).first()[model.modelId],
+                                )
+                                val vector = embeddingRuntime.embed(path, testText, backend = selectedBackend)
+                                status = "向量维度：${vector.size}；总耗时：${android.os.SystemClock.elapsedRealtime() - start} ms"
+                            }
+                        }) { Text("测试向量化") }
+                        TextButton(enabled = !busy, onClick = {
+                            submit(LiteRtConfigSection.MODELS) { embeddingRuntime.unload(); status = "嵌入模型已释放" }
+                        }) { Text("释放") }
+                    }
+                } else Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -540,6 +642,7 @@ fun ProviderConfigureLiteRT(
                     key(model.modelId) {
                         LiteRtBenchmarkTester(
                             modelId = model.modelId,
+                            configuredAccelerator = modelAccelerators[model.modelId] ?: "GPU",
                             enabled = !busy && model.modelId in installed,
                             modifier = Modifier.size(40.dp),
                         )

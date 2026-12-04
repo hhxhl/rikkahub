@@ -298,13 +298,11 @@ private fun Settings.consolidationModel(
     conversation: Conversation?,
     assistant: Assistant,
 ): Pair<Model, ReasoningLevel>? {
-    fun toolModel(id: Uuid?) = id?.let { findModelById(it) }?.takeIf { ModelAbility.TOOL in it.abilities }
-    val (model, reasoningLevel) = toolModel(memoryModelId)?.let { it to memoryModelReasoningLevel }
-        ?: toolModel(fastModelId)?.let { it to fastModelReasoningLevel }
-        ?: (conversation?.let { getChatModelOf(it) } ?: findModelById(assistant.chatModelId ?: chatModelId))
-            ?.let { it to fastModelReasoningLevel }
-        ?: return null
-    return model.copy(tools = emptySet()) to reasoningLevel
+    val model = (if (memoryModelId != null) findModelById(memoryModelId)
+        else if (conversation != null) getChatModelOf(conversation)
+        else findModelById(assistant.chatModelId ?: chatModelId)) ?: return null
+    if (ModelAbility.TOOL !in model.abilities) return null
+    return model.copy(tools = emptySet()) to memoryModelReasoningLevel
 }
 
 /**

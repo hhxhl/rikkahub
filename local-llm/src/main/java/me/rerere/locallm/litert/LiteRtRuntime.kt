@@ -611,6 +611,7 @@ class LiteRtRuntime(
         val supportImage: Boolean,
         val supportAudio: Boolean,
         val speculativeDecoding: Boolean,
+        val gpuUseIrModel: Boolean,
         /** Per-model vision-backend choice. Mirrors Gallery's `ConfigKeys.VISION_ACCELERATOR`
          *  field. "gpu" / "cpu" / "npu". Default "gpu" matches Gallery's default; null
          *  is reserved for non-multimodal models where supportImage is also false. */
@@ -713,20 +714,27 @@ class LiteRtRuntime(
         supportImage: Boolean = false,
         supportAudio: Boolean = false,
         visionAccelerator: String = "gpu",
+        speculativeDecoding: Boolean = false,
+        gpuUseIrModel: Boolean = false,
     ): PreloadResult = mutex.withLock {
         if (!retireQuarantinedLocked()) return@withLock PreloadResult.DEFERRED
         require(preferredAccel in setOf("CPU", "GPU", "NPU")) {
             "Unsupported LiteRT backend: $preferredAccel"
         }
         val accel = preferredAccel
-        // Provider currently uses speculativeDecoding=false for all models.
+        val fileSupportsSpec = try {
+            ModelInfo.from(modelPath).use { info ->
+                (info as? ModelInfo.Llm)?.hasSpeculativeDecodingSupport() == true
+            }
+        } catch (_: Throwable) { false }
         val key = EngineKey(
             modelPath = modelPath,
             accelerator = accel,
             maxNumTokens = maxNumTokens,
             supportImage = supportImage,
             supportAudio = supportAudio,
-            speculativeDecoding = false,
+            speculativeDecoding = speculativeDecoding && fileSupportsSpec,
+            gpuUseIrModel = effectiveGpuIrModel(gpuUseIrModel, accel),
             visionAccelerator = visionAccelerator,
         )
         val existing = loaded
@@ -755,18 +763,14 @@ class LiteRtRuntime(
         preloaded = null
         publishBackendStatus()
 
-        val fileSupportsSpec = try {
-            ModelInfo.from(modelPath).use { info ->
-                (info as? ModelInfo.Llm)?.hasSpeculativeDecodingSupport() == true
-            }
-        } catch (_: Throwable) { false }
+
         try {
             val engine = createEngineWithBackend(key, accel)
             preloaded = PreloadedEngine(
                 engineKey = key,
                 engine = engine,
                 fileSupportsSpeculativeDecoding = fileSupportsSpec,
-                speculativeDecodingEngaged = false,
+                speculativeDecodingEngaged = key.speculativeDecoding,
             )
             publishBackendStatus()
             android.util.Log.i(
@@ -815,6 +819,9 @@ class LiteRtRuntime(
         if (isVisionExecutorError(msg)) {
             return LiteRtVisionUnavailableException(modelPath, t)
         }
+        if (msg.contains("Constrained decoding is not supported", ignoreCase = true)) {
+            return IllegalStateException("This model does not support constrained decoding. Disable constrained decoding in LiteRT runtime settings.", t)
+        }
         val isCorrupt =
             msg.contains("Invalid magic number", ignoreCase = true) ||
             msg.contains("Failed to decompress", ignoreCase = true) ||
@@ -861,6 +868,7 @@ class LiteRtRuntime(
         supportImage: Boolean = false,
         supportAudio: Boolean = false,
         speculativeDecoding: Boolean = false,
+        gpuUseIrModel: Boolean = false,
         /** "gpu" | "cpu" | "npu". Defaults to "gpu" matching Gallery's
          *  DEFAULT_VISION_ACCELERATOR. Ignored when supportImage = false. */
         visionAccelerator: String = "gpu",
@@ -907,6 +915,7 @@ class LiteRtRuntime(
             supportImage = supportImage,
             supportAudio = supportAudio,
             speculativeDecoding = effectiveSpeculativeDecoding,
+            gpuUseIrModel = effectiveGpuIrModel(gpuUseIrModel, accel),
             visionAccelerator = visionAccelerator,
         )
         val systemInstruction: Contents? =
@@ -1257,6 +1266,8 @@ class LiteRtRuntime(
             ExperimentalFlags.enableBenchmark = false
             // The speculative-decoding flag is temporary and reset after initialize().
             ExperimentalFlags.enableSpeculativeDecoding = engineKey.speculativeDecoding
+            val previousIrModel = ExperimentalFlags.gpuUseIrModel
+            ExperimentalFlags.gpuUseIrModel = engineKey.gpuUseIrModel
             val e = try {
                 Engine(engineConfig).also { built ->
                     try {
@@ -1265,7 +1276,7 @@ class LiteRtRuntime(
                         android.util.Log.i(
                             "LiteRtRuntime",
                             "perf: engineInitMs=${(System.nanoTime() - initStartedNs) / 1_000_000L} " +
-                                "accelerator=$accel model=${File(engineKey.modelPath).name}",
+                                "accelerator=$accel model=${File(engineKey.modelPath).name} gpuUseIrModel=${engineKey.gpuUseIrModel}",
                         )
                     } catch (t: Throwable) {
                         // Close the partially-constructed engine to release its native
@@ -1276,6 +1287,7 @@ class LiteRtRuntime(
                 }
             } finally {
                 ExperimentalFlags.enableSpeculativeDecoding = false
+                ExperimentalFlags.gpuUseIrModel = previousIrModel
             }
             e
         }
@@ -1881,6 +1893,10 @@ class LiteRtRuntime(
     }
 
     companion object {
+        /** The experiment is opt-in and only applies to the selected GPU backend. */
+        internal fun effectiveGpuIrModel(requested: Boolean, accelerator: String): Boolean =
+            requested && accelerator == "GPU"
+
         /**
          * Pure decision function: given the signatures the live Conversation has already
          * consumed ([processed]) and the caller's full [historySignatures], decide whether

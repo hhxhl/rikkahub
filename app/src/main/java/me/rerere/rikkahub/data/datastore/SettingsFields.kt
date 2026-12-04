@@ -89,7 +89,12 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         // 模型选择
         json(FAVORITE_MODELS, Settings::favoriteModels) { copy(favoriteModels = it) },
         uuid(SELECT_MODEL, Settings::chatModelId) { copy(chatModelId = it) },
-        uuid(FAST_MODEL, Settings::fastModelId) { copy(fastModelId = it) },
+        SettingsField(FAST_MODEL, Settings::fastModelId, { copy(fastModelId = it) }, encode = { it?.toString() }, decode = { Uuid.parse(it) }),
+        SettingsField(EMBEDDING_MODEL, Settings::embeddingModelId,
+            { copy(embeddingModelId = it) }, encode = { it?.toString() }, decode = { Uuid.parse(it) }),
+        SettingsField(EMBEDDING_BACKEND, Settings::embeddingBackend,
+            { copy(embeddingBackend = it) }, encode = { it.name },
+            decode = { me.rerere.locallm.litert.EmbeddingBackend.valueOf(it) }),
         reasoningLevel(FAST_MODEL_REASONING_LEVEL, Settings::fastModelReasoningLevel) {
             copy(fastModelReasoningLevel = it)
         },
@@ -104,7 +109,7 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         reasoningLevel(MEMORY_MODEL_REASONING_LEVEL, Settings::memoryModelReasoningLevel) {
             copy(memoryModelReasoningLevel = it)
         },
-        uuid(TRANSLATE_MODEL, Settings::translateModeId) { copy(translateModeId = it) },
+        SettingsField(TRANSLATE_MODEL, Settings::translateModeId, { copy(translateModeId = it) }, encode = { it?.toString() }, decode = { Uuid.parse(it) }),
         plain(ENABLE_SUGGESTION, Settings::enableSuggestion) { copy(enableSuggestion = it) },
         uuid(IMAGE_GENERATION_MODEL, Settings::imageGenerationModelId) { copy(imageGenerationModelId = it) },
         plain(ENABLE_AUTO_TITLE, Settings::enableAutoTitle) { copy(enableAutoTitle = it) },
@@ -113,7 +118,7 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         plain(TRANSLATE_THINKING_BUDGET, Settings::translateThinkingBudget) { copy(translateThinkingBudget = it) },
         plain(TRANSLATE_TARGET_LANGUAGE, Settings::translateTargetLanguage) { copy(translateTargetLanguage = it) },
         plain(SUGGESTION_PROMPT, Settings::suggestionPrompt) { copy(suggestionPrompt = it) },
-        uuid(OCR_MODEL, Settings::ocrModelId) { copy(ocrModelId = it) },
+        SettingsField(OCR_MODEL, Settings::ocrModelId, { copy(ocrModelId = it) }, encode = { it?.toString() }, decode = { Uuid.parse(it) }),
         plain(OCR_PROMPT, Settings::ocrPrompt) { copy(ocrPrompt = it) },
 
         // 自动压缩
@@ -177,8 +182,6 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
         // 备份提醒
         json(BACKUP_REMINDER_CONFIG, Settings::backupReminderConfig) { copy(backupReminderConfig = it) },
 
-        // 赞助提醒
-        plain(SPONSOR_ALERT_DISMISSED_AT, Settings::sponsorAlertDismissedAt) { copy(sponsorAlertDismissedAt = it) },
     )
 }
 
@@ -189,8 +192,6 @@ internal val SETTINGS_FIELDS: List<SettingsField<*, *>> = with(SettingsStore) {
  */
 private val MISSING_KEY_DEFAULTS = Settings(
     chatModelId = DEFAULT_AUTO_MODEL_ID,
-    fastModelId = DEFAULT_AUTO_MODEL_ID,
-    translateModeId = DEFAULT_AUTO_MODEL_ID,
 )
 
 /** 解码出的是盘上的原始值，还没有经过 [normalized]。 */

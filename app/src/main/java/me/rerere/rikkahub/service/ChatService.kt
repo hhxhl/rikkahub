@@ -758,6 +758,13 @@ class ChatService(
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
             val turn = requestFactory.createContext(settings, conversation)
+            requestFactory.prepareKnowledge(turn, target.history)?.let { prepared ->
+                val node = conversation.getMessageNodeByMessageId(prepared.id)
+                if (node != null) {
+                    val updated = session.update { latest -> latest.upsertMessage(node.id, prepared) }
+                    target = replyTargetOf(updated, regenerateNodeId)
+                }
+            }
             senderName = if (turn.assistant.useAssistantAvatar) {
                 turn.assistant.name.ifEmpty { context.getString(R.string.assistant_page_default_assistant) }
             } else {
@@ -1514,7 +1521,8 @@ class ChatService(
                     translationHandler.translateText(
                         settings = settings,
                         sourceText = messageText,
-                        targetLanguage = targetLanguage
+                        targetLanguage = targetLanguage,
+                        conversation = session.state.value
                     ) { translatedText ->
                         // Update translation field in real-time
                         session.update { it.withTranslation(message.id, translatedText) }

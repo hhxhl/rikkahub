@@ -126,6 +126,8 @@ fun ChatPage(
         }
     )
     val filesManager: FilesManager = koinInject()
+    val knowledgeRepository: me.rerere.rikkahub.data.knowledge.KnowledgeRepository = koinInject()
+    val embeddingScope: me.rerere.rikkahub.AppScope = koinInject()
     val liteRtPreloader: me.rerere.locallm.litert.LiteRtPreloader = koinInject()
     val navController = LocalNavController.current
     val scope = rememberCoroutineScope()
@@ -194,6 +196,16 @@ fun ChatPage(
             liteRtPreloader.onModelSelected(selectedLocalModelId)
             // Also notify on an online selection, invalidating older queued local prewarm work.
             vm.prewarmLocalPrefix()
+        }
+    }
+    LaunchedEffect(id, assistant.knowledgeBaseIds, assistant.knowledgeSearchMode,
+        assistant.knowledgeMaxTokens, setting.embeddingModelId, setting.embeddingBackend,
+        setting.init, lifecycleState) {
+        if (!setting.init && lifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
+            assistant.knowledgeBaseIds.isNotEmpty() && assistant.knowledgeMaxTokens > 0 &&
+            assistant.knowledgeSearchMode != me.rerere.rikkahub.data.model.KnowledgeRetrievalMode.KEYWORD &&
+            setting.embeddingModelId != null) {
+            knowledgeRepository.preloadForChat(embeddingScope)
         }
     }
     LaunchedEffect(assistantVoiceRequested, setting.init, currentChatModel, lifecycleState) {

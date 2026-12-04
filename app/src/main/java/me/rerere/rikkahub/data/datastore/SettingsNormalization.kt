@@ -89,6 +89,12 @@ internal fun Settings.withoutInvalidReferences(): Settings {
         selectedASRProviderId = settings.selectedASRProviderId
             ?.takeIf { id -> asrProviders.any { provider -> provider.id == id } }
             ?: asrProviders.firstOrNull()?.id,
+        embeddingModelId = settings.embeddingModelId?.takeIf { id ->
+            settings.providers.any { provider ->
+                provider is me.rerere.ai.provider.ProviderSetting.LiteRtLocal &&
+                    provider.models.any { it.id == id && it.type == me.rerere.ai.provider.ModelType.EMBEDDING }
+            }
+        },
         favoriteModels = settings.favoriteModels.filter { it in validModelIds }.distinct(),
         modeInjections = settings.modeInjections.distinctBy { it.id },
         lorebooks = settings.lorebooks.distinctBy { it.id },

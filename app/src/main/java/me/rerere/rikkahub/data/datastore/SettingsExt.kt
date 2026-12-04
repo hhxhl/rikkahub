@@ -3,6 +3,8 @@ package me.rerere.rikkahub.data.datastore
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.asr.ASRProviderSetting
+import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.tts.provider.TTSProviderSetting
 import kotlin.uuid.Uuid
@@ -102,3 +104,9 @@ private fun Model.findModelProviderFromList(providers: List<ProviderSetting>): P
     }
     return null
 }
+
+/** Explicit auxiliary selection wins; only an unset selection follows the conversation. */
+fun Settings.resolveAuxiliaryModel(id: Uuid?, conversation: Conversation? = null): Model? =
+    if (id != null) findModelById(id)
+    else if (conversation != null) getChatModelOf(conversation)
+    else getCurrentChatModel()

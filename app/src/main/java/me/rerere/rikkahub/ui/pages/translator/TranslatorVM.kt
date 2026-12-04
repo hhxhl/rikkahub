@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import me.rerere.rikkahub.data.ai.TranslationHandler
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.SettingsStore
+import me.rerere.rikkahub.data.datastore.resolveAuxiliaryModel
 import me.rerere.rikkahub.data.db.entity.TranslationHistoryEntity
 import me.rerere.rikkahub.data.repository.TranslationHistoryRepository
 import java.util.Locale
@@ -112,6 +113,7 @@ class TranslatorVM(
             try {
                 val settings = settings.value
                 val targetLanguage = targetLanguage.value
+                val model = settings.resolveAuxiliaryModel(settings.translateModeId) ?: error("Translation model not found")
                 translationHandler.translateText(
                     settings = settings,
                     sourceText = inputText,
@@ -126,7 +128,7 @@ class TranslatorVM(
                         sourceText = inputText,
                         translatedText = result,
                         targetLanguage = targetLanguage.toLanguageTag(),
-                        modelId = settings.translateModeId,
+                        modelId = model.id,
                     )
                 }
             } catch (e: CancellationException) {
