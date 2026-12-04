@@ -116,7 +116,7 @@ internal fun remoteMcpTools(
                 (provider as? ProviderSetting.OpenAI)?.responsesPath.orEmpty(),
                 providerApiKey, modelId, server.id.toString(), server.commonOptions.name,
                 url.toString(), authorization.orEmpty(), headers.toSortedMap().toString(),
-                policy.name, allowedTools.sorted().joinToString(","),
+                policy.name, allowedTools.orEmpty().sorted().joinToString(","),
             ).joinToString("\u0000").toByteArray()
         ).joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
