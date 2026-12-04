@@ -43,23 +43,23 @@ class RemoteMcpToolsTest {
         }
     }
 
-    @Test fun googleInteractionsAcceptsStreamableHttpAndBuildsReadOnlyAllowlist() {
+    @Test fun googleInteractionsAcceptsExplicitNoApprovalAndBuildsAllowlist() {
         val config = server.clone(commonOptions = server.commonOptions.copy(
             name = "github",
-            remoteApprovalPolicy = RemoteMcpApprovalPolicy.READ_ONLY,
+            remoteApprovalPolicy = RemoteMcpApprovalPolicy.NO_APPROVAL,
             tools = listOf(
-                McpTool(name = "search_repositories", enable = true, needsApproval = false),
+                McpTool(name = "search_repositories", enable = true),
                 McpTool(name = "delete_repository", enable = true, needsApproval = true),
-                McpTool(name = "disabled_tool", enable = false, needsApproval = false),
+                McpTool(name = "disabled_tool", enable = false),
             ),
         ))
         val tool = tools(ProviderSetting.Google(useInteractionsApi = true), config).single()
-        assertEquals(listOf("search_repositories"), tool.allowedTools)
+        assertEquals(listOf("search_repositories", "delete_repository"), tool.allowedTools)
         assertEquals("test-token", tool.authorization)
         assertEquals("github", tool.label)
     }
 
-    @Test fun googleInteractionsRejectsApprovalAndSse() {
+    @Test fun googleInteractionsRejectsUnsupportedApprovalPoliciesAndSse() {
         val google = ProviderSetting.Google(useInteractionsApi = true)
         assertThrows(IllegalStateException::class.java) {
             tools(google)
@@ -68,10 +68,16 @@ class RemoteMcpToolsTest {
             remoteApprovalPolicy = RemoteMcpApprovalPolicy.READ_ONLY,
             tools = listOf(McpTool(name = "search_repositories")),
         ))
+        assertThrows(IllegalStateException::class.java) {
+            tools(google, readOnly)
+        }
+        val noApproval = readOnly.clone(commonOptions = readOnly.commonOptions.copy(
+            remoteApprovalPolicy = RemoteMcpApprovalPolicy.NO_APPROVAL,
+        ))
         val sse = McpServerConfig.SseTransportServer(
-            id = readOnly.id,
+            id = noApproval.id,
             url = "https://example.com/sse",
-            commonOptions = readOnly.commonOptions,
+            commonOptions = noApproval.commonOptions,
         )
         assertThrows(IllegalArgumentException::class.java) {
             tools(google, sse)
