@@ -32,6 +32,11 @@ internal fun remoteMcpTools(
         is ProviderSetting.Google -> provider.baseUrl
         else -> error("Unsupported hosted MCP provider")
     }
+    val providerApiKey = when (provider) {
+        is ProviderSetting.OpenAI -> provider.apiKey
+        is ProviderSetting.Google -> provider.apiKey
+        else -> ""
+    }
     require(providerBaseUrl.toHttpUrlOrNull()?.let {
         it.isHttps && it.username.isEmpty() && it.password.isEmpty()
     } == true) {
@@ -116,7 +121,7 @@ internal fun remoteMcpTools(
             listOf(
                 provider.id.toString(), providerBaseUrl,
                 (provider as? ProviderSetting.OpenAI)?.responsesPath.orEmpty(),
-                provider.apiKey, modelId, server.id.toString(), server.commonOptions.name,
+                providerApiKey, modelId, server.id.toString(), server.commonOptions.name,
                 url.toString(), authorization.orEmpty(), headers.toSortedMap().toString(),
                 policy.name, allowedTools.sorted().joinToString(","),
             ).joinToString("\u0000").toByteArray()
