@@ -20,6 +20,7 @@ import me.rerere.rikkahub.data.ai.UsageTag
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.data.datastore.findModelById
 import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.data.datastore.getCurrentChatModel
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.get
 import java.io.File
@@ -65,7 +66,7 @@ object OcrTransformer : InputMessageTransformer, KoinComponent {
                         parts = message.parts.map { part ->
                             when {
                                 part is UIMessagePart.Image && part.url.startsWith("file:") -> {
-                                    UIMessagePart.Text(performOcr(part))
+                                    UIMessagePart.Text(performOcr(part, ctx.model))
                                 }
 
                                 else -> part
@@ -79,14 +80,16 @@ object OcrTransformer : InputMessageTransformer, KoinComponent {
         }
     }
 
-    suspend fun performOcr(part: UIMessagePart.Image): String = runCatching {
+    suspend fun performOcr(part: UIMessagePart.Image, chatModel: Model? = null): String = runCatching {
         // Check cache first
         cache.get(part.url)?.let { cachedResult ->
             return cachedResult
         }
 
         val settings = get<SettingsStore>().settingsFlow.value
-        val model = settings.findModelById(settings.ocrModelId) ?: return "[Image]"
+        val model = (if (settings.ocrModelId != null) settings.findModelById(settings.ocrModelId)
+            else chatModel ?: settings.getCurrentChatModel()) ?: return "[Image]"
+        if (Modality.IMAGE !in model.inputModalities) return "[ERROR, OCR requires an image-capable model]"
         val providerSetting = model.findProvider(settings.providers) ?: return "[Image]"
         val provider = get<UsageRecorder>().wrap(
             get<ProviderManager>().getProviderByType(providerSetting),

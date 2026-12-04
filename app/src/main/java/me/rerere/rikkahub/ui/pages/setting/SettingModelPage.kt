@@ -187,6 +187,8 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                     state = fastModel,
                     iconContainerColor = containerColor,
                     iconContentColor = contentColor,
+                    placeholder = R.string.setting_model_page_memory_model_follow_fast,
+                    onClear = { vm.updateSettings { latest -> latest.copy(fastModelId = null) } },
                 )
                 item(
                     headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
@@ -227,11 +229,11 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
             }
         }
         item {
-            // 没设置时用快速模型，配色和它保持一致
+            // 没设置时用当前聊天模型，配色和它保持一致
             val containerColor = MaterialTheme.colorScheme.tertiaryContainer
             val contentColor = MaterialTheme.colorScheme.onTertiaryContainer
             CardGroup {
-                // 不设置时跟着快速模型走，所以要能清掉
+                // 不设置时跟着当前聊天模型走，所以要能清掉
                 modelItem(
                     icon = HugeIcons.Brain02,
                     title = R.string.setting_model_page_memory_model,
@@ -242,8 +244,8 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                     placeholder = R.string.setting_model_page_memory_model_follow_fast,
                     onClear = { vm.updateSettings { latest -> latest.copy(memoryModelId = null) } },
                 )
-                // 没设置时推理强度也跟着快速模型
-                if (memoryModel.currentModel != null) {
+                // 记忆整理的推理强度独立配置
+                run {
                     item(
                         headlineContent = { Text(stringResource(R.string.assistant_page_thinking_budget)) },
                         trailingContent = {
@@ -269,6 +271,8 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                     state = translateModel,
                     iconContainerColor = containerColor,
                     iconContentColor = contentColor,
+                    placeholder = R.string.setting_model_page_memory_model_follow_fast,
+                    onClear = { vm.updateSettings { latest -> latest.copy(translateModeId = null) } },
                 )
                 modelItem(
                     icon = HugeIcons.ScanText,
@@ -277,6 +281,8 @@ private fun ModelSettingsPage(settings: Settings, vm: SettingVM, contentPadding:
                     state = ocrModel,
                     iconContainerColor = containerColor,
                     iconContentColor = contentColor,
+                    placeholder = R.string.setting_model_page_memory_model_follow_fast,
+                    onClear = { vm.updateSettings { latest -> latest.copy(ocrModelId = null) } },
                 )
             }
         }

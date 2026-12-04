@@ -38,18 +38,18 @@ data class Settings(
     val networkSetting: NetworkSetting = NetworkSetting(),
     val favoriteModels: List<Uuid> = emptyList(),
     val chatModelId: Uuid = Uuid.random(),
-    val fastModelId: Uuid = Uuid.random(),
+    val fastModelId: Uuid? = null,
     val embeddingModelId: Uuid? = null,
     // Legacy global preference retained solely for one-time migration to per-model settings.
     val embeddingBackend: me.rerere.locallm.litert.EmbeddingBackend = me.rerere.locallm.litert.EmbeddingBackend.CPU,
     val fastModelReasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
-    // 记忆整理用的模型，没设置时用快速模型
+    // 记忆整理用的模型，没设置时用当前会话聊天模型
     val memoryModelId: Uuid? = null,
     val memoryModelReasoningLevel: ReasoningLevel = ReasoningLevel.AUTO,
     val imageGenerationModelId: Uuid = Uuid.random(),
     val enableAutoTitle: Boolean = true,
     val titlePrompt: String = DEFAULT_TITLE_PROMPT,
-    val translateModeId: Uuid = Uuid.random(),
+    val translateModeId: Uuid? = null,
     val translatePrompt: String = DEFAULT_TRANSLATION_PROMPT,
     val translateThinkingBudget: Int = 0,
     // 翻译页的目标语言，存 BCP 47 语言标签
@@ -59,7 +59,7 @@ data class Settings(
     // 回复结束后上下文占用达到聊天模型上下文窗口的 autoCompressThreshold 时自动压缩历史
     val enableAutoCompress: Boolean = true,
     val autoCompressThreshold: Float = 0.8f,
-    val ocrModelId: Uuid = Uuid.random(),
+    val ocrModelId: Uuid? = null,
     val ocrPrompt: String = DEFAULT_OCR_PROMPT,
     val assistantId: Uuid = DEFAULT_ASSISTANT_ID,
     val providers: List<ProviderSetting> = DEFAULT_PROVIDERS,

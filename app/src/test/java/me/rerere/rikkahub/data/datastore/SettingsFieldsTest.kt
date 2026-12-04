@@ -70,8 +70,9 @@ class SettingsFieldsTest {
         val settings = emptyPreferences().toSettings()
 
         assertEquals(DEFAULT_AUTO_MODEL_ID, settings.chatModelId)
-        assertEquals(DEFAULT_AUTO_MODEL_ID, settings.fastModelId)
-        assertEquals(DEFAULT_AUTO_MODEL_ID, settings.translateModeId)
+        assertEquals(null, settings.fastModelId)
+        assertEquals(null, settings.translateModeId)
+        assertEquals(null, settings.ocrModelId)
         assertEquals(DEFAULT_MODE_INJECTIONS, settings.modeInjections)
         assertEquals(DEFAULT_ASSISTANT_ID, settings.assistantId)
         assertEquals(DEFAULT_SYSTEM_TTS_ID, settings.selectedTTSProviderId)

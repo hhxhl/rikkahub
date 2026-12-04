@@ -1521,7 +1521,8 @@ class ChatService(
                     translationHandler.translateText(
                         settings = settings,
                         sourceText = messageText,
-                        targetLanguage = targetLanguage
+                        targetLanguage = targetLanguage,
+                        conversation = session.state.value
                     ) { translatedText ->
                         // Update translation field in real-time
                         session.update { it.withTranslation(message.id, translatedText) }
