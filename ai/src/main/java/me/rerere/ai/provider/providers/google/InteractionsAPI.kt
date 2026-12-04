@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -237,16 +238,19 @@ internal class InteractionsAPI(
         }
 
         // Interactions API 的 tools 是扁平数组，函数工具和内置工具写在同一个 key 下
+        val suppressTools = params.customBody.any {
+            it.key == "tool_choice" && it.value == JsonPrimitive("none")
+        }
         val useFunctionTools =
-            params.tools.isNotEmpty() && params.model.abilities.contains(ModelAbility.TOOL)
-        val builtInTools = params.model.tools.mapNotNull { builtInTool ->
+            !suppressTools && params.tools.isNotEmpty() && params.model.abilities.contains(ModelAbility.TOOL)
+        val builtInTools = if (suppressTools) emptyList() else params.model.tools.mapNotNull { builtInTool ->
             when (builtInTool) {
                 BuiltInTools.Search -> "google_search"
                 BuiltInTools.UrlContext -> "url_context"
                 else -> null
             }
         }
-        val remoteMcpTools = params.remoteMcpTools
+        val remoteMcpTools = if (suppressTools) emptyList() else params.remoteMcpTools
         if (useFunctionTools || builtInTools.isNotEmpty() || remoteMcpTools.isNotEmpty()) {
             putJsonArray("tools") {
                 if (useFunctionTools) {
@@ -294,7 +298,7 @@ internal class InteractionsAPI(
         }
 
         // safety_settings 只在 Vertex 上可用，Gemini API 的 Interactions 会直接拒绝该参数
-    }.mergeCustomBody(params.customBody)
+    }.mergeCustomBody(params.customBody.filterNot { it.key == "tool_choice" })
 
     // Interactions API 只接受 thinking_level，没有 thinkingBudget
     private fun thinkingLevel(params: TextGenerationParams): String? = when (params.reasoningLevel) {
