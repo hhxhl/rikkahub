@@ -202,7 +202,11 @@ internal class InteractionsAPI(
         params: TextGenerationParams,
         stream: Boolean,
         vertexAI: Boolean = false,
-    ): JsonObject = buildJsonObject {
+    ): JsonObject {
+        val suppressTools = params.customBody.any {
+            it.key == "tool_choice" && it.value == JsonPrimitive("none")
+        }
+        return buildJsonObject {
         put("model", params.model.modelId)
         put("stream", stream)
         put("store", false)
@@ -238,9 +242,6 @@ internal class InteractionsAPI(
         }
 
         // Interactions API 的 tools 是扁平数组，函数工具和内置工具写在同一个 key 下
-        val suppressTools = params.customBody.any {
-            it.key == "tool_choice" && it.value == JsonPrimitive("none")
-        }
         val useFunctionTools =
             !suppressTools && params.tools.isNotEmpty() && params.model.abilities.contains(ModelAbility.TOOL)
         val builtInTools = if (suppressTools) emptyList() else params.model.tools.mapNotNull { builtInTool ->
@@ -298,7 +299,10 @@ internal class InteractionsAPI(
         }
 
         // safety_settings 只在 Vertex 上可用，Gemini API 的 Interactions 会直接拒绝该参数
-    }.mergeCustomBody(params.customBody.filterNot { it.key == "tool_choice" })
+        }.mergeCustomBody(
+            if (suppressTools) params.customBody.filterNot { it.key == "tool_choice" } else params.customBody
+        )
+    }
 
     // Interactions API 只接受 thinking_level，没有 thinkingBudget
     private fun thinkingLevel(params: TextGenerationParams): String? = when (params.reasoningLevel) {
