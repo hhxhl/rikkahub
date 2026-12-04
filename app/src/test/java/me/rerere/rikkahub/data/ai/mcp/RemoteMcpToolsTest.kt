@@ -24,8 +24,8 @@ class RemoteMcpToolsTest {
         useResponseApi = true,
     )
 
-    private fun tools(provider: ProviderSetting) =
-        remoteMcpTools(listOf(server), setOf(server.id), provider, "test-model")
+    private fun tools(provider: ProviderSetting, config: McpServerConfig = server) =
+        remoteMcpTools(listOf(config), setOf(config.id), provider, "test-model")
 
     @Test fun compatibleThirdPartyEndpointIsAllowed() {
         val tool = tools(provider).single()
@@ -40,6 +40,47 @@ class RemoteMcpToolsTest {
         }
         assertThrows(IllegalArgumentException::class.java) {
             tools(provider.copy(baseUrl = "http://gateway.example.com/v1"))
+        }
+    }
+
+    @Test fun googleInteractionsAcceptsStreamableHttpAndBuildsReadOnlyAllowlist() {
+        val config = server.clone(commonOptions = server.commonOptions.copy(
+            name = "github",
+            remoteApprovalPolicy = RemoteMcpApprovalPolicy.READ_ONLY,
+            tools = listOf(
+                McpTool(name = "search_repositories", enable = true, needsApproval = false),
+                McpTool(name = "delete_repository", enable = true, needsApproval = true),
+                McpTool(name = "disabled_tool", enable = false, needsApproval = false),
+            ),
+        ))
+        val tool = tools(ProviderSetting.Google(useInteractionsApi = true), config).single()
+        assertEquals(listOf("search_repositories"), tool.allowedTools)
+        assertEquals("test-token", tool.authorization)
+        assertEquals("github", tool.label)
+    }
+
+    @Test fun googleInteractionsRejectsApprovalAndSse() {
+        val google = ProviderSetting.Google(useInteractionsApi = true)
+        assertThrows(IllegalStateException::class.java) {
+            tools(google)
+        }
+        val readOnly = server.clone(commonOptions = server.commonOptions.copy(
+            remoteApprovalPolicy = RemoteMcpApprovalPolicy.READ_ONLY,
+            tools = listOf(McpTool(name = "search_repositories")),
+        ))
+        val sse = McpServerConfig.SseTransportServer(
+            id = readOnly.id,
+            url = "https://example.com/sse",
+            commonOptions = readOnly.commonOptions,
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            tools(google, sse)
+        }
+    }
+
+    @Test fun googleInteractionsRequiresInteractionsApi() {
+        assertThrows(IllegalArgumentException::class.java) {
+            tools(ProviderSetting.Google(useInteractionsApi = false))
         }
     }
 
