@@ -15,7 +15,7 @@ data class RemoteMcpTool(
     val authorization: String? = null,
     val headers: Map<String, String> = emptyMap(),
     /** Optional static tool allowlist for providers that support it (e.g. Gemini Interactions). */
-    val allowedTools: List<String> = emptyList(),
+    val allowedTools: List<String>? = null,
     val approvalPolicy: RemoteMcpApprovalPolicy = RemoteMcpApprovalPolicy.READ_ONLY,
     val approvalBinding: String = "",
 ) {
