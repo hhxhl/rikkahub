@@ -92,19 +92,11 @@ internal fun remoteMcpTools(
         val policy = server.commonOptions.remoteApprovalPolicy
         val allowedTools = if (isGoogleInteractions) {
             when (policy) {
-                RemoteMcpApprovalPolicy.READ_ONLY -> {
-                    val readOnly = server.commonOptions.tools
-                        .filter { it.enable && !it.needsApproval }
-                        .map { it.name }
-                        .filter { it.isNotBlank() }
-                        .distinct()
-                    require(readOnly.isNotEmpty()) {
-                        "Google Hosted MCP READ_ONLY requires a discovered tool list. Connect this server in CLIENT mode first, then switch it to SERVER mode."
-                    }
-                    readOnly
-                }
+                RemoteMcpApprovalPolicy.READ_ONLY -> error(
+                    "Google Interactions Hosted MCP does not support read-only tool filtering. Choose NO_APPROVAL only if you trust every tool exposed by this server."
+                )
                 RemoteMcpApprovalPolicy.WRITE_APPROVAL -> error(
-                    "Google Interactions Hosted MCP does not support per-call approval. Use READ_ONLY or NO_APPROVAL."
+                    "Google Interactions Hosted MCP does not support per-call approval. Choose NO_APPROVAL only if you trust every enabled tool."
                 )
                 RemoteMcpApprovalPolicy.NO_APPROVAL -> server.commonOptions.tools
                     .filter { it.enable }
