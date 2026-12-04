@@ -99,13 +99,14 @@ internal fun remoteMcpTools(
                     "Google Interactions Hosted MCP does not support per-call approval. Choose NO_APPROVAL only if you trust every enabled tool."
                 )
                 RemoteMcpApprovalPolicy.NO_APPROVAL -> server.commonOptions.tools
-                    .filter { it.enable }
-                    .map { it.name }
-                    .filter { it.isNotBlank() }
-                    .distinct()
+                    .takeIf { it.isNotEmpty() }
+                    ?.filter { it.enable }
+                    ?.map { it.name }
+                    ?.filter { it.isNotBlank() }
+                    ?.distinct()
             }
         } else {
-            emptyList()
+            null
         }
 
         // Bind an outstanding OpenAI approval to its exact server, credential, model and policy.
