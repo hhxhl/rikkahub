@@ -465,6 +465,27 @@ class InteractionsApiTest {
     }
 
     @Test
+    fun `stream decodes Hosted MCP tool names and preserves server metadata`() {
+        val (_, message) = decode(
+            """{"interaction":{"id":"v1_mcp","status":"in_progress","model":"gemini-4-hydrogen"},"event_type":"interaction.created"}""",
+            """{"index":0,"step":{"id":"mcp_call_1","type":"mcp_server_tool_call","name":"search_repositories","server_name":"github","arguments":{}},"event_type":"step.start"}""",
+            """{"index":0,"delta":{"type":"mcp_server_tool_call","arguments":{"query":"rikkahub"},"signature":"mcp-call-signature"},"event_type":"step.delta"}""",
+            """{"index":0,"event_type":"step.stop"}""",
+            """{"index":1,"step":{"call_id":"mcp_call_1","type":"mcp_server_tool_result","name":"search_repositories","server_name":"github","result":"found"},"event_type":"step.start"}""",
+            """{"index":1,"delta":{"type":"mcp_server_tool_result","result":"found","signature":"mcp-result-signature"},"event_type":"step.delta"}""",
+            """{"index":1,"event_type":"step.stop"}""",
+            """{"interaction":{"id":"v1_mcp","status":"completed"},"event_type":"interaction.completed"}""",
+        )
+        val serverTool = message.parts.single() as UIMessagePart.ServerTool
+        assertEquals("mcp_call_1", serverTool.toolCallId)
+        assertEquals("search_repositories", serverTool.toolName)
+        assertEquals("rikkahub", serverTool.input!!.jsonObject["query"]!!.jsonPrimitive.content)
+        val metadata = serverTool.metadataAs<ServerToolMetadata>()!!
+        assertEquals("github", metadata.call!!["server_name"]!!.jsonPrimitive.content)
+        assertEquals("mcp-result-signature", metadata.result!!["signature"]!!.jsonPrimitive.content)
+    }
+
+    @Test
     fun `stream decodes interleaved text and images`() {
         val (_, message) = decode(
             """{"index":0,"step":{"type":"model_output","content":[{"type":"text","text":"Part 1"}]},"event_type":"step.start"}""",
