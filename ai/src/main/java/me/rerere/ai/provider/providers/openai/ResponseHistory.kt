@@ -17,7 +17,10 @@ import java.security.MessageDigest
  * are kept. An edited/truncated history or changed request configuration cannot
  * accidentally attach to an unrelated server-side conversation.
  */
-internal class ResponseHistory(private val capacity: Int = 32) {
+internal class ResponseHistory(
+    private val capacity: Int = 32,
+    private val persistent: Boolean = true,
+) {
     private data class Checkpoint(val id: String, val signature: String, val prefix: List<String>)
     private val checkpoints = LinkedHashMap<String, Checkpoint>(16, 0.75f, true)
 
@@ -33,7 +36,8 @@ internal class ResponseHistory(private val capacity: Int = 32) {
     @Synchronized
     fun prepare(scope: String?, body: JsonObject): Attempt {
         if (scope == null || body["input"] !is JsonArray) return Attempt(null, body, body)
-        val full = JsonObject(body + ("store" to JsonPrimitive(true)))
+        val full = JsonObject(body.filterKeys { it != "previous_response_id" } +
+            ("store" to JsonPrimitive(persistent)))
         val input = full["input"] as JsonArray
         val previous = checkpoints[scope]
         val hashes = input.map { fingerprint(it.toString()) }
@@ -70,8 +74,14 @@ internal class ResponseHistory(private val capacity: Int = 32) {
         if (checkpoints[scope]?.id == attempt.previousId) checkpoints.remove(scope)
     }
 
+    @Synchronized
+    fun clear() = checkpoints.clear()
+
     private fun signature(body: JsonObject): String = fingerprint(
-        JsonObject(body.filterKeys { it !in setOf("input", "stream", "store", "previous_response_id", "instructions") }).toString()
+        JsonObject(body.filterKeys {
+            it !in setOf("input", "stream", "store", "previous_response_id") &&
+                (!persistent || it != "instructions")
+        }).toString()
     )
 }
 

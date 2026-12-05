@@ -1998,8 +1998,10 @@
   <string name="setting_google_file_search_desc">Enter existing fileSearchStores resource names, separated by spaces or commas. Leave blank to disable. Files are managed in the Google API project.</string>
   <string name="setting_provider_page_chatgpt_official">ChatGPT (Official OAuth)</string>
   <string name="setting_provider_page_chatgpt_plan">Using ChatGPT plan</string>
-  <string name="setting_provider_page_chatgpt_official_desc">Sign in with ChatGPT to use your eligible subscription through the public Responses API. HTTP uses local conversation history; hosted MCP and other unsupported hosted tools are unavailable.</string>
+  <string name="setting_provider_page_chatgpt_official_desc">Sign in with ChatGPT to use your eligible subscription through the public Responses API. HTTP uses local history; optional WebSocket supports temporary continuation; hosted MCP and other unsupported hosted tools are unavailable.</string>
   <string name="setting_provider_page_chatgpt_usage_hint">View usage and manage app access in ChatGPT Settings.</string>
   <string name="setting_provider_page_chatgpt_enable_plan">Enable ChatGPT plan usage</string>
   <string name="setting_provider_page_chatgpt_enable_plan_desc">Sign in again and grant permission to use your ChatGPT plan.</string>
+  <string name="setting_provider_page_responses_websocket">Responses WebSocket</string>
+  <string name="setting_provider_page_responses_websocket_desc">Reuse a live connection and send only new input when history matches. Temporary server state is lost on disconnect; HTTP fallback retains local history. Persistent server history and remote MCP use HTTP.</string>
 </resources>

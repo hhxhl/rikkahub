@@ -111,6 +111,12 @@ class ChatGPTProvider(
             url = if (providerSetting.officialOAuth) "$OFFICIAL_CHATGPT_BASE_URL/responses" else "$CODEX_BASE_URL/responses",
             capabilities = if (providerSetting.officialOAuth) CODEX_CAPABILITIES.copy(chatGptPlanUsage = true)
                 else CODEX_CAPABILITIES,
+            webSocketScope = if (providerSetting.officialOAuth && providerSetting.useResponsesWebSocket &&
+                params.customBody.isEmpty() && params.remoteMcpTools.isEmpty()) {
+                params.sessionId?.takeIf { it.isNotBlank() }?.let {
+                    "${providerSetting.id}:$it:${params.model.id}:${params.model.modelId}"
+                }
+            } else null,
             configureRequest = {
                 configureAuth(providerSetting, params.customHeaders)
                 if (!providerSetting.officialOAuth) params.sessionId?.let { header("session-id", it) }

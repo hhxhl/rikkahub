@@ -110,6 +110,7 @@ sealed class ProviderSetting {
         var includeHistoryReasoning: Boolean = true,
         var responsesPath: String = "/responses",
         var serverManagedHistory: Boolean = false,
+        var useResponsesWebSocket: Boolean = false,
     ) : ApiKey() {
         override fun withQuotaQuery(query: QuotaQuery): ApiKey = copy(quotaQuery = query)
 
@@ -303,6 +304,7 @@ sealed class ProviderSetting {
         val registrationClientId: String? = null,
         val registrationSubject: String? = null,
         val registrationEmail: String? = null,
+        val useResponsesWebSocket: Boolean = false,
     ) : Account() {
         override fun withCredential(credential: OAuthCredential?): Account =
             if (officialOAuth) copy(

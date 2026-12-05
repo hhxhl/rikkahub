@@ -1982,8 +1982,10 @@
   <string name="setting_google_file_search_desc">填寫已有的 fileSearchStores 資源名稱，以空格或逗號分隔。留空則關閉。檔案在 Google API 專案中管理。</string>
   <string name="setting_provider_page_chatgpt_official">ChatGPT（官方 OAuth）</string>
   <string name="setting_provider_page_chatgpt_plan">使用 ChatGPT 訂閱額度</string>
-  <string name="setting_provider_page_chatgpt_official_desc">透過官方授權使用符合資格的 ChatGPT 訂閱額度及公共 Responses API。HTTP 模式仍由用戶端管理歷史，不支援伺服器端 MCP 等受限工具。</string>
+  <string name="setting_provider_page_chatgpt_official_desc">透過官方授權使用符合資格的 ChatGPT 訂閱額度及公共 Responses API。HTTP 使用本機歷史，可選 WebSocket 暫時續接，不支援伺服器端 MCP 等受限工具。</string>
   <string name="setting_provider_page_chatgpt_usage_hint">在 ChatGPT 設定中查看用量並管理應用程式授權。</string>
   <string name="setting_provider_page_chatgpt_enable_plan">啟用 ChatGPT 訂閱額度</string>
   <string name="setting_provider_page_chatgpt_enable_plan_desc">重新登入並授權使用 ChatGPT 訂閱額度。</string>
+  <string name="setting_provider_page_responses_websocket">Responses WebSocket</string>
+  <string name="setting_provider_page_responses_websocket_desc">重用長連線，歷史相符時僅傳送新增輸入。斷線後暫時伺服器狀態失效，HTTP 後備仍使用本機歷史。持久化歷史及伺服器端 MCP 使用 HTTP。</string>
 </resources>

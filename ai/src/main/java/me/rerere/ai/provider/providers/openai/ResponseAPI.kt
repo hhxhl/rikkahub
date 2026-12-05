@@ -91,6 +91,7 @@ internal class ResponsesEndpoint(
     // 构建请求时调用，负责请求头和鉴权；可挂起，以便先刷新 token
     val configureRequest: suspend Request.Builder.() -> Unit,
     val historyScope: String? = null,
+    val webSocketScope: String? = null,
 )
 
 class ResponseAPI(
@@ -98,6 +99,7 @@ class ResponseAPI(
     private val keyRoulette: KeyRoulette = KeyRoulette.default()
 ) : OpenAIImpl {
     private val responseHistory = ResponseHistory()
+    private val webSocketTransport by lazy { ResponseWebSocketTransport(client) }
     private val noRetryClient by lazy { client.newBuilder().retryOnConnectionFailure(false).build() }
 
     private fun requestClient(params: TextGenerationParams): OkHttpClient =
@@ -119,6 +121,12 @@ class ResponseAPI(
         url = "$baseUrl$responsesPath",
         capabilities = resolveResponseProviderCapabilities(baseUrl.toHttpUrl().host),
         historyScope = responseHistoryScope(this, params),
+        webSocketScope = if (useResponsesWebSocket && !serverManagedHistory && useResponseApi &&
+            baseUrl.trimEnd('/') == "https://api.openai.com/v1" && responsesPath == "/responses" &&
+            apiKey.isNotBlank() && !apiKey.trim().contains(Regex("[\\s,]")) &&
+            params.customBody.isEmpty() && params.remoteMcpTools.isEmpty()) {
+            params.sessionId?.takeIf { it.isNotBlank() }?.let { "$id:$it:${params.model.id}:${params.model.modelId}" }
+        } else null,
         configureRequest = {
             headers(mergeCustomHeaders(params.customHeaders))
             addHeader("Authorization", "Bearer ${keyRoulette.next(apiKey, id.toString())}")
@@ -168,6 +176,21 @@ class ResponseAPI(
         params: TextGenerationParams
     ): Flow<StreamChunk> = flow {
         val fullBody = buildRequestBody(endpoint.capabilities, messages, params, stream = true)
+        // WebSocket history is bound to the authenticated connection, not the HTTP checkpoint cache.
+        if (endpoint.webSocketScope != null && endpoint.historyScope == null) {
+            val request = Request.Builder().url(endpoint.url)
+                .apply { endpoint.configureRequest(this) }.get().build()
+            val completed = webSocketTransport.generate(
+                scope = endpoint.webSocketScope,
+                request = request,
+                fullBody = fullBody,
+                historyOutput = ::historyOutput,
+                emit = { emit(it) },
+            )
+            if (completed) return@flow
+            // False means no generation was accepted (or an explicit missing-parent rejection).
+            // Always fall back with the full stateless HTTP body.
+        }
         val attempt = responseHistory.prepare(endpoint.historyScope, fullBody)
         var emitted = false
         try {

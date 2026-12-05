@@ -368,10 +368,20 @@ private fun ProviderConfigureOpenAI(
         if (provider.useResponseApi) {
             switchItem(
                 checked = provider.serverManagedHistory,
-                onCheckedChange = { onEdit(provider.copy(serverManagedHistory = it)) },
+                onCheckedChange = { onEdit(provider.copy(serverManagedHistory = it,
+                    useResponsesWebSocket = if (it) false else provider.useResponsesWebSocket)) },
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_server_history)) },
                 supportingContent = { Text(stringResource(R.string.setting_provider_page_server_history_desc)) },
             )
+            if (provider.baseUrl.trimEnd('/') == "https://api.openai.com/v1" && provider.responsesPath == "/responses") {
+                switchItem(
+                    checked = provider.useResponsesWebSocket && !provider.serverManagedHistory,
+                    onCheckedChange = { onEdit(provider.copy(useResponsesWebSocket = it,
+                        serverManagedHistory = if (it) false else provider.serverManagedHistory)) },
+                    headlineContent = { Text(stringResource(R.string.setting_provider_page_responses_websocket)) },
+                    supportingContent = { Text(stringResource(R.string.setting_provider_page_responses_websocket_desc)) },
+                )
+            }
         }
         switchItem(
             checked = provider.includeHistoryReasoning,
@@ -460,6 +470,12 @@ private fun ProviderConfigureAccount(
 
     if (provider is ProviderSetting.ChatGPT && provider.officialOAuth) {
         CardGroup {
+            switchItem(
+                checked = provider.useResponsesWebSocket,
+                onCheckedChange = { onEdit(provider.copy(useResponsesWebSocket = it)) },
+                headlineContent = { Text(stringResource(R.string.setting_provider_page_responses_websocket)) },
+                supportingContent = { Text(stringResource(R.string.setting_provider_page_responses_websocket_desc)) },
+            )
             item(
                 onClick = { CustomTabsOAuthAuthorizationLauncher.launch(context, "https://chatgpt.com/#settings/usage") },
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_usage)) },
