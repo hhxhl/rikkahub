@@ -128,8 +128,13 @@ fun ProviderConfigure(
                 provider = provider,
                 onEdit = onEdit,
                 serviceName = "ChatGPT",
-                plan = provider.credential?.plan?.let { "ChatGPT ${ChatGPTAuth.planDisplayName(it)}" },
-                disclaimer = stringResource(R.string.setting_provider_page_chatgpt_disclaimer),
+                plan = if (provider.officialOAuth) {
+                    if (provider.credential?.let { "chatgpt.tokens.use.direct" in it.scopes &&
+                            "resource.invoke" in it.scopes } == true)
+                        stringResource(R.string.setting_provider_page_chatgpt_plan) else null
+                } else provider.credential?.plan?.let { "ChatGPT ${ChatGPTAuth.planDisplayName(it)}" },
+                disclaimer = stringResource(if (provider.officialOAuth) R.string.setting_provider_page_chatgpt_official_desc
+                    else R.string.setting_provider_page_chatgpt_disclaimer),
             )
 
             is ProviderSetting.Grok -> ProviderConfigureAccount(
@@ -453,7 +458,28 @@ private fun ProviderConfigureAccount(
         }
     }
 
-    if (provider.supportsQuota) {
+    if (provider is ProviderSetting.ChatGPT && provider.officialOAuth) {
+        CardGroup {
+            item(
+                onClick = { CustomTabsOAuthAuthorizationLauncher.launch(context, "https://chatgpt.com/#settings/usage") },
+                headlineContent = { Text(stringResource(R.string.setting_provider_page_usage)) },
+                supportingContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_usage_hint)) },
+            )
+            if (credential != null && ("chatgpt.tokens.use.direct" !in credential.scopes ||
+                    "resource.invoke" !in credential.scopes)) {
+                item(
+                    onClick = {
+                        if (status == AccountLoginStatus.Authorizing) accountManager.cancelLogin(provider.id)
+                        else accountManager.startLogin(provider.id, context)
+                    },
+                    headlineContent = { Text(stringResource(if (status == AccountLoginStatus.Authorizing)
+                        R.string.cancel else R.string.setting_provider_page_chatgpt_enable_plan)) },
+                    supportingContent = { Text((status as? AccountLoginStatus.Failed)?.message
+                        ?: stringResource(R.string.setting_provider_page_chatgpt_enable_plan_desc)) },
+                )
+            }
+        }
+    } else if (provider.supportsQuota) {
         AccountUsage(provider)
     }
 

@@ -1998,4 +1998,10 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_google_maps_desc">使用 Google 地图信息辅助回答，不会自动发送设备位置。</string>
   <string name="setting_google_file_search">云端文件检索</string>
   <string name="setting_google_file_search_desc">填写已有的 fileSearchStores 资源名称，以空格或逗号分隔。留空则关闭。文件在 Google API 项目中管理。</string>
+  <string name="setting_provider_page_chatgpt_official">ChatGPT（官方 OAuth）</string>
+  <string name="setting_provider_page_chatgpt_plan">使用 ChatGPT 订阅额度</string>
+  <string name="setting_provider_page_chatgpt_official_desc">通过官方授权使用符合条件的 ChatGPT 订阅额度及公共 Responses API。HTTP 模式仍由客户端管理历史，不支持服务端 MCP 等受限工具。</string>
+  <string name="setting_provider_page_chatgpt_usage_hint">在 ChatGPT 设置中查看用量并管理应用授权。</string>
+  <string name="setting_provider_page_chatgpt_enable_plan">启用 ChatGPT 订阅额度</string>
+  <string name="setting_provider_page_chatgpt_enable_plan_desc">重新登录并授权使用 ChatGPT 订阅额度。</string>
 </resources>

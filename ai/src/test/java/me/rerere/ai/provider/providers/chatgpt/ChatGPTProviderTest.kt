@@ -3,6 +3,8 @@ package me.rerere.ai.provider.providers.chatgpt
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.provider.BuiltInTools
+import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -31,6 +33,32 @@ class ChatGPTProviderTest {
         params: TextGenerationParams,
         sessionId: String? = "session-1",
     ) = api.buildRequestBody(CODEX_CAPABILITIES, messages, params.copy(sessionId = sessionId), stream = true)
+
+    @Test
+    fun `official subscription uses stateless stream and client function declarations`() {
+        val body = api.buildRequestBody(
+            CODEX_CAPABILITIES.copy(chatGptPlanUsage = true),
+            listOf(UIMessage.system("Be brief."), UIMessage.user("hello")),
+            TextGenerationParams(model = Model(modelId = "custom-model", abilities = listOf(ModelAbility.TOOL),
+                tools = setOf(BuiltInTools.Search, BuiltInTools.ImageGeneration)),
+                tools = listOf(Tool(name = "test_tool", description = "Test", execute = { emptyList() })),
+                temperature = 0.7f, topP = 0.9f, maxTokens = 1024),
+            stream = true,
+        )
+        assertEquals("false", body["store"]!!.jsonPrimitive.content)
+        assertEquals("true", body["stream"]!!.jsonPrimitive.content)
+        assertFalse("previous_response_id" in body)
+        assertFalse("max_output_tokens" in body)
+        assertFalse("temperature" in body)
+        assertFalse("top_p" in body)
+        assertEquals(listOf("web_search"), body["tools"]!!.jsonArray.map {
+            it.jsonObject["type"]!!.jsonPrimitive.content
+        })
+        val additional = body["input"]!!.jsonArray.first().jsonObject
+        assertEquals("additional_tools", additional["type"]!!.jsonPrimitive.content)
+        assertEquals("test_tool", additional["tools"]!!.jsonArray.single().jsonObject["name"]!!.jsonPrimitive.content)
+        assertEquals("developer", additional["role"]!!.jsonPrimitive.content)
+    }
 
     @Test
     fun `system prompt becomes leading developer message instead of instructions`() {

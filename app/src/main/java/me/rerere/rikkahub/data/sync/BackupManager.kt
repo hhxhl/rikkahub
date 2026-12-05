@@ -211,7 +211,14 @@ class BackupManager(
         private const val LAUNCH_COUNT_KEY = "launchCount"
 
         private fun Json.encodeSettings(settings: Settings, launchCount: Int): String {
-            val fields = encodeToJsonElement(settings).jsonObject + (LAUNCH_COUNT_KEY to JsonPrimitive(launchCount))
+            // Official subscription credentials and registration are local-only.
+            val portable = settings.copy(providers = settings.providers.map { provider ->
+                if (provider is me.rerere.ai.provider.ProviderSetting.ChatGPT && provider.officialOAuth) {
+                    provider.copy(credential = null, registrationClientId = null,
+                        registrationSubject = null, registrationEmail = null)
+                } else provider
+            })
+            val fields = encodeToJsonElement(portable).jsonObject + (LAUNCH_COUNT_KEY to JsonPrimitive(launchCount))
             return encodeToString(JsonObject(fields))
         }
 

@@ -14,6 +14,8 @@ class RequestLoggingInterceptor : Interceptor {
         }
 
         val request = chain.request()
+        // OAuth form bodies contain authorization codes, PKCE and refresh tokens.
+        if (request.url.host == "auth.openai.com") return chain.proceed(request)
         val startTime = System.currentTimeMillis()
 
         val requestHeaders = request.headers.toMap()

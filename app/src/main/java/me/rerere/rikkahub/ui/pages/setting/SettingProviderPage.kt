@@ -581,6 +581,7 @@ private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
             ProviderSetting.Google(),
             ProviderSetting.Claude(),
             ProviderSetting.ChatGPT(),
+            ProviderSetting.ChatGPT(name = "ChatGPT (Official OAuth)", officialOAuth = true),
             ProviderSetting.Grok(),
             ProviderSetting.LiteRtLocal(),
         )
@@ -655,7 +656,8 @@ private fun ProviderSetting.typeName(): String = when (this) {
     is ProviderSetting.OpenAI -> "OpenAI"
     is ProviderSetting.Google -> "Google"
     is ProviderSetting.Claude -> "Claude"
-    is ProviderSetting.ChatGPT -> stringResource(R.string.setting_provider_page_type_subscription, "ChatGPT")
+    is ProviderSetting.ChatGPT -> if (officialOAuth) stringResource(R.string.setting_provider_page_chatgpt_official)
+        else stringResource(R.string.setting_provider_page_type_subscription, "ChatGPT")
     is ProviderSetting.Grok -> stringResource(R.string.setting_provider_page_type_subscription, "Grok")
     is ProviderSetting.LiteRtLocal -> "Local · LiteRT"
 }

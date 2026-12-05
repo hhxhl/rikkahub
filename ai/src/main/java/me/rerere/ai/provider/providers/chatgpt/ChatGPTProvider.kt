@@ -39,6 +39,7 @@ import kotlin.time.Instant
 
 // 参照 openai/codex（codex-rs/model-provider-info、codex-rs/login）
 internal const val CODEX_BASE_URL = "https://chatgpt.com/backend-api/codex"
+internal const val OFFICIAL_CHATGPT_BASE_URL = "https://api.openai.com/v1"
 private const val CODEX_ORIGINATOR = "codex_cli_rs"
 
 // 订阅用量，参照 codex-rs/backend-client 的 rate_limit_status_url
@@ -73,17 +74,26 @@ class ChatGPTProvider(
 ) : Provider<ProviderSetting.ChatGPT> {
     private val client = client.withAccountAuthenticator(credentials)
     private val responseAPI = ResponseAPI(this.client)
+    private val officialClient = this.client.newBuilder()
+        .followRedirects(false).followSslRedirects(false)
+        .retryOnConnectionFailure(false).build()
+    private val officialResponseAPI = ResponseAPI(officialClient)
 
     override suspend fun listModels(providerSetting: ProviderSetting.ChatGPT): List<Model> {
         val request = Request.Builder()
-            .url("$CODEX_BASE_URL/models?client_version=$CODEX_CLIENT_VERSION")
+            .url(if (providerSetting.officialOAuth) "$OFFICIAL_CHATGPT_BASE_URL/models"
+                else "$CODEX_BASE_URL/models?client_version=$CODEX_CLIENT_VERSION")
             .apply { configureAuth(providerSetting) }
             .get()
             .build()
-        return parseCodexModels(client.fetchBody(request))
+        return parseCodexModels(
+            (if (providerSetting.officialOAuth) officialClient else client).fetchBody(request),
+            strictVisibility = providerSetting.officialOAuth,
+        )
     }
 
-    override suspend fun getQuota(providerSetting: ProviderSetting.ChatGPT): ProviderQuota {
+    override suspend fun getQuota(providerSetting: ProviderSetting.ChatGPT): ProviderQuota? {
+        if (providerSetting.officialOAuth) return null
         val request = Request.Builder()
             .url(CODEX_USAGE_URL)
             .apply { configureAuth(providerSetting) }
@@ -96,13 +106,14 @@ class ChatGPTProvider(
         providerSetting: ProviderSetting.ChatGPT,
         messages: List<UIMessage>,
         params: TextGenerationParams
-    ): Flow<StreamChunk> = responseAPI.streamText(
+    ): Flow<StreamChunk> = (if (providerSetting.officialOAuth) officialResponseAPI else responseAPI).streamText(
         endpoint = ResponsesEndpoint(
-            url = "$CODEX_BASE_URL/responses",
-            capabilities = CODEX_CAPABILITIES,
+            url = if (providerSetting.officialOAuth) "$OFFICIAL_CHATGPT_BASE_URL/responses" else "$CODEX_BASE_URL/responses",
+            capabilities = if (providerSetting.officialOAuth) CODEX_CAPABILITIES.copy(chatGptPlanUsage = true)
+                else CODEX_CAPABILITIES,
             configureRequest = {
                 configureAuth(providerSetting, params.customHeaders)
-                params.sessionId?.let { header("session-id", it) }
+                if (!providerSetting.officialOAuth) params.sessionId?.let { header("session-id", it) }
             },
         ),
         messages = messages,
@@ -135,16 +146,31 @@ class ChatGPTProvider(
         setting: ProviderSetting.ChatGPT,
         customHeaders: List<CustomHeader> = emptyList(),
     ) = configureAccountAuth(credentials, setting, customHeaders) { credential ->
-        credential.accountId?.let { header("ChatGPT-Account-ID", it) }
-        header("originator", CODEX_ORIGINATOR)
+        if (setting.officialOAuth) {
+            require(credential.clientId?.startsWith("oaiapp_") == true &&
+                credential.clientId == setting.registrationClientId &&
+                credential.subject == setting.registrationSubject &&
+                "chatgpt.tokens.use.direct" in credential.scopes &&
+                "resource.invoke" in credential.scopes) { "ChatGPT plan use is not authorized. Sign in again." }
+            // Official API uses only bearer authentication, not Codex account headers.
+            removeHeader("ChatGPT-Account-ID")
+            removeHeader("originator")
+            removeHeader("OpenAI-Organization")
+            removeHeader("OpenAI-Project")
+        } else {
+            require(credential.clientId == null) { "Official OAuth credentials cannot be used with Codex." }
+            credential.accountId?.let { header("ChatGPT-Account-ID", it) }
+            header("originator", CODEX_ORIGINATOR)
+        }
     }
 }
 
 /** 解析 `GET /models` 的结果，只保留 Codex 选择器里可见的模型 */
-internal fun parseCodexModels(body: String): List<Model> {
+internal fun parseCodexModels(body: String, strictVisibility: Boolean = false): List<Model> {
     val models = json.parseToJsonElement(body).jsonObject["models"]?.jsonArray.orEmpty()
         .map { it.jsonObject }
-    val visible = models.filter { it.stringOrNull("visibility") == "list" }.ifEmpty { models }
+    val listed = models.filter { it.stringOrNull("visibility") == "list" }
+    val visible = if (strictVisibility) listed else listed.ifEmpty { models }
     return visible.mapNotNull { model ->
         val slug = model.stringOrNull("slug") ?: return@mapNotNull null
         val inputModalities = model["input_modalities"]?.jsonArray

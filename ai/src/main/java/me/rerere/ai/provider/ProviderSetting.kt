@@ -18,6 +18,11 @@ data class OAuthCredential(
     // 以下仅用于界面展示
     val email: String? = null,
     val plan: String? = null,
+    // Sign in with ChatGPT (official plan usage). Never use these for Codex.
+    val clientId: String? = null,
+    val subject: String? = null,
+    val idToken: String? = null,
+    val scopes: Set<String> = emptySet(),
 ) {
     override fun toString(): String =
         "OAuthCredential(accessToken=${accessToken.masked()}, refreshToken=${refreshToken?.masked()}, " +
@@ -294,8 +299,18 @@ sealed class ProviderSetting {
         @Transient override val description: @Composable (() -> Unit) = {},
         @Transient override val shortDescription: @Composable (() -> Unit) = {},
         override val credential: OAuthCredential? = null,
+        val officialOAuth: Boolean = false,
+        val registrationClientId: String? = null,
+        val registrationSubject: String? = null,
+        val registrationEmail: String? = null,
     ) : Account() {
-        override fun withCredential(credential: OAuthCredential?): Account = copy(credential = credential)
+        override fun withCredential(credential: OAuthCredential?): Account =
+            if (officialOAuth) copy(
+                credential = credential,
+                registrationClientId = credential?.clientId ?: registrationClientId,
+                registrationSubject = credential?.subject ?: registrationSubject,
+                registrationEmail = credential?.email ?: registrationEmail,
+            ) else copy(credential = credential)
 
         override fun copyProvider(
             id: Uuid,

@@ -66,6 +66,7 @@ enum class QuotaQueryMethod {
 val ProviderSetting.supportsQuota: Boolean
     get() = when (this) {
         is ProviderSetting.ApiKey -> quotaQuery.enabled
+        is ProviderSetting.ChatGPT -> !officialOAuth && credential != null
         is ProviderSetting.Account -> credential != null
         is ProviderSetting.LiteRtLocal -> false
     }

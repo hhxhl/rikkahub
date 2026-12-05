@@ -59,6 +59,13 @@ class ProviderAccountManager(
 ) : AccountCredentialProvider {
     // 走应用的 OkHttpClient，授权和刷新请求也能用上设置里的代理
     private val oauthClient = OAuthHttpClient(client)
+    private val officialHttp = client.newBuilder().followRedirects(false).followSslRedirects(false)
+        .retryOnConnectionFailure(false).build()
+    private val officialOAuthClient = OAuthHttpClient(officialHttp)
+    private val officialCallbackServer = OAuthLoopbackCallbackServer(
+        callbackPath = ChatGPTAuth.CALLBACK_PATH,
+        redirectHost = ChatGPTAuth.CALLBACK_HOST,
+    )
     private val chatGPTCallbackServer = OAuthLoopbackCallbackServer(
         port = ChatGPTAuth.CALLBACK_PORT,
         callbackPath = ChatGPTAuth.CALLBACK_PATH,
@@ -77,7 +84,9 @@ class ProviderAccountManager(
         val job = appScope.launch {
             try {
                 val credential = when (provider) {
-                    is ProviderSetting.ChatGPT -> loginChatGPT(context.applicationContext)
+                    is ProviderSetting.ChatGPT -> if (provider.officialOAuth) {
+                        loginOfficialChatGPT(provider, context.applicationContext)
+                    } else loginChatGPT(context.applicationContext)
                     is ProviderSetting.Grok -> loginGrok(providerId, context.applicationContext)
                 }
                 persistCredential(providerId, credential)
@@ -85,11 +94,19 @@ class ProviderAccountManager(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "Login failed for ${provider.name}", e)
-                setStatus(
-                    providerId,
-                    AccountLoginStatus.Failed(e.message ?: e.javaClass.simpleName)
-                )
+                if (provider is ProviderSetting.ChatGPT && provider.officialOAuth) {
+                    // Do not expose token responses, authorization URLs or JWTs in logs/UI.
+                    Log.w(TAG, "Official ChatGPT sign-in failed: ${e.javaClass.simpleName}")
+                    setStatus(providerId, AccountLoginStatus.Failed(
+                        (e as? OfficialChatGPTAuth.AuthError)?.message ?: "ChatGPT authorization failed. Please try again."
+                    ))
+                } else {
+                    Log.e(TAG, "Login failed for ${provider.name}", e)
+                    setStatus(
+                        providerId,
+                        AccountLoginStatus.Failed(e.message ?: e.javaClass.simpleName)
+                    )
+                }
             }
         }
         loginJobs[providerId] = job
@@ -103,7 +120,25 @@ class ProviderAccountManager(
 
     suspend fun logout(providerId: Uuid) {
         cancelLogin(providerId)
-        persistCredential(providerId, null)
+        val lock = refreshLocks.computeIfAbsent(providerId) { Mutex() }
+        lock.withLock {
+            val provider = findAccount(providerId)
+            val credential = provider?.credential
+            if (provider is ProviderSetting.ChatGPT && provider.officialOAuth && credential != null) {
+                // Stop locally even if revocation cannot be confirmed. Keep registration for later sign-in.
+                val revoked = try {
+                    withContext(Dispatchers.IO) { OfficialChatGPTAuth.revoke(officialHttp, credential) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+                persistCredential(providerId, null)
+                if (!revoked) setStatus(providerId, AccountLoginStatus.Failed(
+                    "Signed out locally. Remote revocation could not be confirmed; disconnect the app in ChatGPT Settings."
+                ))
+            } else persistCredential(providerId, null)
+        }
     }
 
     /**
@@ -140,7 +175,9 @@ class ProviderAccountManager(
                 ?: error("${latest.name}: session expired, please sign in again")
             val refreshed = try {
                 when (latest) {
-                    is ProviderSetting.ChatGPT -> ChatGPTAuth.toCredential(
+                    is ProviderSetting.ChatGPT -> if (latest.officialOAuth) {
+                        OfficialChatGPTAuth.refresh(officialHttp, officialOAuthClient, credential)
+                    } else ChatGPTAuth.toCredential(
                         token = oauthClient.refreshToken(ChatGPTAuth.refreshRequest(refreshToken)),
                         previous = credential,
                     )
@@ -155,7 +192,7 @@ class ProviderAccountManager(
             } catch (e: Exception) {
                 throw IllegalStateException(
                     "${latest.name}: failed to refresh sign-in, please sign in again",
-                    e
+                    if (latest is ProviderSetting.ChatGPT && latest.officialOAuth) null else e
                 )
             }
             // 刷新期间用户可能退出或换了账号，这时结果作废，不能把旧会话写回去
@@ -163,6 +200,39 @@ class ProviderAccountManager(
                 error("${latest.name}: sign-in changed during refresh, please try again")
             }
             refreshed
+        }
+    }
+
+    private suspend fun loginOfficialChatGPT(
+        provider: ProviderSetting.ChatGPT,
+        context: Context,
+    ): OAuthCredential = withContext(Dispatchers.IO) {
+        val pkce = officialOAuthClient.generatePkce()
+        val state = officialOAuthClient.generateState()
+        val nonce = officialOAuthClient.generateState()
+        val hostId = OfficialChatGPTAuth.hostId(context)
+        val session = officialCallbackServer.openSession(context, state)
+        try {
+            val request = OfficialChatGPTAuth.authorizationRequest(
+                provider, pkce, state, nonce, hostId, session.redirectUri,
+            )
+            withContext(Dispatchers.Main) {
+                CustomTabsOAuthAuthorizationLauncher.launch(context, officialOAuthClient.buildAuthorizationUrl(request))
+            }
+            val callback = session.awaitCallback(AUTHORIZATION_TIMEOUT)
+                ?: throw OfficialChatGPTAuth.AuthError("Authorization timed out.")
+            if (callback.state != state || callback.error != null) {
+                throw OfficialChatGPTAuth.AuthError("ChatGPT authorization was not granted.")
+            }
+            val clientId = OfficialChatGPTAuth.issuedClientId(provider.registrationClientId, callback.clientId)
+            val code = callback.code?.takeIf { it.isNotBlank() }
+                ?: throw OfficialChatGPTAuth.AuthError("No authorization code returned.")
+            val token = officialOAuthClient.exchangeAuthorizationCode(
+                OfficialChatGPTAuth.exchangeRequest(clientId, code, pkce.verifier, session.redirectUri)
+            )
+            OfficialChatGPTAuth.validateSignIn(officialHttp, token, clientId, nonce, provider.registrationSubject)
+        } finally {
+            withContext(NonCancellable) { session.close() }
         }
     }
 
@@ -292,7 +362,11 @@ class ProviderAccountManager(
  * 编辑期间后台可能已经刷新过 token，旧凭据写回会把轮换后的 refresh token 覆盖掉。
  */
 fun ProviderSetting.preserveCredential(latest: ProviderSetting): ProviderSetting =
-    if (this is ProviderSetting.Account && latest is ProviderSetting.Account) {
+    if (this is ProviderSetting.ChatGPT && latest is ProviderSetting.ChatGPT && officialOAuth && latest.officialOAuth) {
+        copy(credential = latest.credential, registrationClientId = latest.registrationClientId,
+            registrationSubject = latest.registrationSubject, registrationEmail = latest.registrationEmail)
+    } else if (this is ProviderSetting.Account && latest is ProviderSetting.Account && this::class == latest::class &&
+        (this !is ProviderSetting.ChatGPT || latest !is ProviderSetting.ChatGPT || officialOAuth == latest.officialOAuth)) {
         withCredential(latest.credential)
     } else {
         this

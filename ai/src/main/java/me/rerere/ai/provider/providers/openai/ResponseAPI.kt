@@ -266,7 +266,14 @@ class ResponseAPI(
                         }
                     }
                     sendChunks(result.chunks)
-                    if (result.completed) close()
+                    if (result.completed) {
+                        if (endpoint.capabilities.chatGptPlanUsage &&
+                            (data == "[DONE]" || (type != "response.completed" &&
+                                json.parseToJsonElement(data).jsonObject["type"]?.jsonPrimitive?.contentOrNull != "response.completed"))
+                        ) {
+                            close(IllegalStateException("ChatGPT response did not complete"))
+                        } else close()
+                    }
                 } catch (e: Throwable) {
                     close(e)
                 }
@@ -295,8 +302,12 @@ class ResponseAPI(
             }
 
             override fun onClosed(eventSource: EventSource) {
-                sendChunks(decoder.onClosed())
-                close()
+                if (endpoint.capabilities.chatGptPlanUsage) {
+                    close(IllegalStateException("ChatGPT response stream ended before completion"))
+                } else {
+                    sendChunks(decoder.onClosed())
+                    close()
+                }
             }
         }
 
@@ -315,7 +326,11 @@ class ResponseAPI(
         stream: Boolean
     ): JsonObject {
         validateRemoteMcpApprovals(messages, params.remoteMcpTools)
-        return buildJsonObject {
+        if (capabilities.chatGptPlanUsage) {
+            require(stream && params.remoteMcpTools.isEmpty()) { "ChatGPT plan usage requires streaming and client-side tools." }
+            require(params.customBody.isEmpty()) { "Custom request bodies are not supported for ChatGPT plan usage." }
+        }
+        val body = buildJsonObject {
             put("model", params.model.modelId)
             put("stream", stream)
             put("store", false)
@@ -371,7 +386,7 @@ class ResponseAPI(
             val useFunctionTools =
                 params.model.abilities.contains(ModelAbility.TOOL) && params.tools.isNotEmpty()
             val supportedBuiltInTools = params.model.tools.filter {
-                it == BuiltInTools.Search || it == BuiltInTools.ImageGeneration
+                it == BuiltInTools.Search || (!capabilities.chatGptPlanUsage && it == BuiltInTools.ImageGeneration)
             }
             if (useFunctionTools || supportedBuiltInTools.isNotEmpty()) {
                 putJsonArray("tools") {
@@ -418,6 +433,7 @@ class ResponseAPI(
                 }
             }
         }.mergeCustomBody(params.customBody).withRemoteMcpTools(params.remoteMcpTools)
+        return if (capabilities.chatGptPlanUsage) body.asChatGptPlanRequest() else body
     }
 
     internal fun buildMessages(messages: List<UIMessage>) = buildJsonArray {
@@ -885,6 +901,7 @@ internal data class ResponseProviderCapabilities(
         ReasoningLevel,
         String,
     ) -> String? = { level, _ -> level.effort.takeIf { level != ReasoningLevel.AUTO } },
+    val chatGptPlanUsage: Boolean = false,
 )
 
 internal fun resolveResponseProviderCapabilities(host: String): ResponseProviderCapabilities {
@@ -896,4 +913,25 @@ internal fun resolveResponseProviderCapabilities(host: String): ResponseProvider
 
         else -> ResponseProviderCapabilities()
     }
+}
+
+/** Official subscription HTTP requests are stateless. Use developer additional_tools
+ * for local functions, preserving the existing function names and call IDs. */
+internal fun JsonObject.asChatGptPlanRequest(): JsonObject {
+    val declarations = (get("tools") as? JsonArray).orEmpty()
+    val functions = declarations.filter { it.jsonObject["type"]?.jsonPrimitive?.contentOrNull == "function" }
+    val hosted = declarations.filter { it.jsonObject["type"]?.jsonPrimitive?.contentOrNull == "web_search" }
+    val input = (get("input") as? JsonArray).orEmpty().toMutableList()
+    if (functions.isNotEmpty()) input.add(0, buildJsonObject {
+        put("type", "additional_tools")
+        put("role", "developer")
+        put("tools", JsonArray(functions))
+    })
+    return JsonObject(toMutableMap().apply {
+        remove("tools")
+        if (hosted.isNotEmpty()) put("tools", JsonArray(hosted))
+        put("input", JsonArray(input))
+        put("store", JsonPrimitive(false))
+        put("stream", JsonPrimitive(true))
+    })
 }
