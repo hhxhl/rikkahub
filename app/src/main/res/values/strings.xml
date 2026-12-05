@@ -1990,4 +1990,10 @@
   <string name="setting_display_page_chat_scroll_mode_pin">Pin my message</string>
   <string name="setting_display_page_chat_scroll_mode_follow">Follow reply</string>
   <string name="setting_provider_page_interactions_server_history_desc">Store interactions on the API server and send only new context when possible. Requires a single API key or a supported Vertex service account. Local history is kept. Edited history or unavailable server state starts a new chain.</string>
+  <string name="setting_google_code_execution">Code execution</string>
+  <string name="setting_google_code_execution_desc">Run code in the Gemini server sandbox. Model support and charges may vary.</string>
+  <string name="setting_google_maps">Google Maps</string>
+  <string name="setting_google_maps_desc">Ground answers in Google Maps information. Device location is not sent automatically.</string>
+  <string name="setting_google_file_search">Cloud File Search</string>
+  <string name="setting_google_file_search_desc">Enter existing fileSearchStores resource names, separated by spaces or commas. Leave blank to disable. Files are managed in the Google API project.</string>
 </resources>

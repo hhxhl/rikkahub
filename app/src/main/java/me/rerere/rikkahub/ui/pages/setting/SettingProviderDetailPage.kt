@@ -723,10 +723,9 @@ private fun ModelSettingsForm(
                 ModelFormTab.BUILT_IN_TOOLS -> {
                     // 内置工具页面
                     BuiltInToolsSettings(
-                        tools = model.tools,
-                        onUpdateTools = { tools ->
-                            onModelChange(model.copy(tools = tools))
-                        }
+                        model = model,
+                        provider = model.providerOverwrite ?: parentProvider,
+                        onModelChange = onModelChange
                     )
                 }
             }
@@ -1446,9 +1445,12 @@ private fun ModelCard(
 
 @Composable
 private fun BuiltInToolsSettings(
-    tools: Set<BuiltInTools>,
-    onUpdateTools: (Set<BuiltInTools>) -> Unit
+    model: Model,
+    provider: ProviderSetting?,
+    onModelChange: (Model) -> Unit,
 ) {
+    val tools = model.tools
+    val onUpdateTools: (Set<BuiltInTools>) -> Unit = { onModelChange(model.copy(tools = it)) }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1497,6 +1499,43 @@ private fun BuiltInToolsSettings(
                     supportingContent = { Text(description) },
                     trailingContent = { Switch(checked = checked, onCheckedChange = toggle) },
                     headlineContent = { Text(title) },
+                )
+            }
+        }
+        if (provider is ProviderSetting.Google && provider.useInteractionsApi &&
+            (!provider.vertexAI || (provider.useServiceAccount && provider.location in setOf("global", "us", "eu")))
+        ) {
+            CardGroup {
+                item(
+                    onClick = { onModelChange(model.copy(googleCodeExecution = !model.googleCodeExecution)) },
+                    colors = itemColors,
+                    headlineContent = { Text(stringResource(R.string.setting_google_code_execution)) },
+                    supportingContent = { Text(stringResource(R.string.setting_google_code_execution_desc)) },
+                    trailingContent = { Switch(checked = model.googleCodeExecution, onCheckedChange = {
+                        onModelChange(model.copy(googleCodeExecution = it))
+                    }) },
+                )
+                item(
+                    onClick = { onModelChange(model.copy(googleMaps = !model.googleMaps)) },
+                    colors = itemColors,
+                    headlineContent = { Text(stringResource(R.string.setting_google_maps)) },
+                    supportingContent = { Text(stringResource(R.string.setting_google_maps_desc)) },
+                    trailingContent = { Switch(checked = model.googleMaps, onCheckedChange = {
+                        onModelChange(model.copy(googleMaps = it))
+                    }) },
+                )
+            }
+            if (!provider.vertexAI) {
+                OutlinedTextField(
+                    value = model.googleFileSearchStores,
+                    onValueChange = { onModelChange(model.copy(googleFileSearchStores = it)) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text(stringResource(R.string.setting_google_file_search)) },
+                    placeholder = { Text("fileSearchStores/example") },
+                    supportingText = { Text(stringResource(R.string.setting_google_file_search_desc)) },
+                    isError = model.googleFileSearchStores.isNotBlank() &&
+                        model.googleFileSearchStores.split(Regex("[,\\s]+")).filter { it.isNotBlank() }
+                            .let { names -> names.isEmpty() || names.any { !it.matches(Regex("fileSearchStores/[A-Za-z0-9_-]+")) } },
                 )
             }
         }

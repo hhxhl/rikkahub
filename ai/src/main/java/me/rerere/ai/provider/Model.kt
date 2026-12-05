@@ -19,6 +19,10 @@ data class Model(
     val providerOverwrite: ProviderSetting? = null,
     // 上下文窗口大小(token)
     val contextLength: Int = 1_000_000,
+    // Google Interactions-only options; old configurations remain disabled by default.
+    val googleCodeExecution: Boolean = false,
+    val googleMaps: Boolean = false,
+    val googleFileSearchStores: String = "",
 )
 
 /**

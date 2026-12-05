@@ -160,6 +160,41 @@ class InteractionsApiTest {
     }
 
     @Test
+    fun `google built in tools are opt in and share one array with local functions`() {
+        val model = Model(modelId = "gemini-test", abilities = listOf(ModelAbility.TOOL),
+            tools = setOf(BuiltInTools.Search), googleCodeExecution = true, googleMaps = true,
+            googleFileSearchStores = "fileSearchStores/first, fileSearchStores/second fileSearchStores/first")
+        val params = TextGenerationParams(model = model, tools = listOf(testTool()))
+        val body = api.buildRequestBody(listOf(UIMessage.user("hi")), params, stream = true)
+        val tools = body["tools"]!!.jsonArray.map { it.jsonObject }
+        assertEquals(listOf("function", "google_search", "code_execution", "google_maps", "file_search"),
+            tools.map { it["type"]!!.jsonPrimitive.content })
+        assertFalse(tools[3].containsKey("latitude"))
+        assertFalse(tools[3].containsKey("longitude"))
+        assertEquals(listOf("fileSearchStores/first", "fileSearchStores/second"),
+            tools[4]["file_search_store_names"]!!.jsonArray.map { it.jsonPrimitive.content })
+        val vertex = api.buildRequestBody(listOf(UIMessage.user("hi")), params, stream = false, vertexAI = true)
+        assertFalse(vertex["tools"]!!.jsonArray.any { it.jsonObject["type"]!!.jsonPrimitive.content == "file_search" })
+        assertThrows(IllegalArgumentException::class.java) {
+            api.buildRequestBody(listOf(UIMessage.user("hi")), params.copy(model = model.copy(
+                googleFileSearchStores = "https://example.com")), stream = false)
+        }
+    }
+
+    @Test
+    fun `code and maps results are retained and map citations link to source`() {
+        val result = api.parseInteraction(json.parseToJsonElement(
+            """{"id":"i1","status":"completed","steps":[{"type":"code_execution_call","id":"c1","arguments":{"code":"print(2+2)"}},{"type":"code_execution_result","call_id":"c1","result":"4"},{"type":"google_maps_call","id":"m1","arguments":{}},{"type":"google_maps_result","call_id":"m1","result":[]},{"type":"model_output","content":[{"type":"text","text":"result","annotations":[{"type":"place_citation","name":"Park","url":"https://maps.google.com/example"}]}]}]}"""
+        ).jsonObject)
+        val tools = result.message.parts.filterIsInstance<UIMessagePart.ServerTool>()
+        assertEquals(listOf("code_execution", "google_maps"), tools.map { it.toolName })
+        assertTrue(tools.all { it.status == ServerToolStatus.COMPLETED })
+        assertEquals(listOf(UIMessageAnnotation.UrlCitation("Google Maps: Park", "https://maps.google.com/example")), result.message.annotations)
+        assertEquals(listOf("code_execution_call", "code_execution_result", "google_maps_call", "google_maps_result", "model_output"),
+            api.buildInput(listOf(result.message)).map { it.jsonObject["type"]!!.jsonPrimitive.content })
+    }
+
+    @Test
     fun `reasoning level maps to thinking level only`() {
         fun thinkingLevel(modelId: String, level: ReasoningLevel) = api.buildRequestBody(
             messages = listOf(UIMessage.user("hi")),
@@ -535,6 +570,32 @@ class InteractionsApiTest {
         assertEquals("fc_1", tool.toolCallId)
         assertEquals("Boston, MA", tool.inputAsJson().jsonObject["location"]!!.jsonPrimitive.content)
         assertEquals("fc-sig", tool.metadataAs<GoogleInteractionsMetadata>()?.signature)
+    }
+
+    @Test
+    fun `stream retains code execution and cloud file search results`() {
+        val (_, message) = decode(
+            """{"event_type":"step.start","index":0,"step":{"type":"code_execution_call","id":"code","arguments":{"code":"print(4)"}}}""",
+            """{"event_type":"step.stop","index":0}""",
+            """{"event_type":"step.start","index":1,"step":{"type":"code_execution_result","call_id":"code"}}""",
+            """{"event_type":"step.delta","index":1,"delta":{"type":"code_execution_result","result":"4","signature":"code-sig"}}""",
+            """{"event_type":"step.stop","index":1}""",
+            """{"event_type":"step.start","index":2,"step":{"type":"file_search_call","id":"file"}}""",
+            """{"event_type":"step.stop","index":2}""",
+            """{"event_type":"step.start","index":3,"step":{"type":"file_search_result","call_id":"file","result":[]}}""",
+            """{"event_type":"step.stop","index":3}""",
+            """{"event_type":"step.start","index":4,"step":{"type":"model_output"}}""",
+            """{"event_type":"step.delta","index":4,"delta":{"type":"text","text":"Answer"}}""",
+            """{"event_type":"step.delta","index":4,"delta":{"type":"text_annotation_delta","annotations":[{"type":"file_citation","file_name":"Manual","document_uri":"https://example.com/manual"}]}}""",
+            """{"event_type":"step.stop","index":4}""",
+            """{"event_type":"interaction.completed","interaction":{"id":"i1","status":"completed"}}""",
+        )
+        val tools = message.parts.filterIsInstance<UIMessagePart.ServerTool>()
+        assertEquals(listOf("code_execution", "file_search"), tools.map { it.toolName })
+        assertTrue(tools.all { it.status == ServerToolStatus.COMPLETED })
+        assertEquals("4", tools.first().output!!.jsonPrimitive.content)
+        assertEquals(listOf(UIMessageAnnotation.UrlCitation("Manual", "https://example.com/manual")), message.annotations)
+        assertTrue(message.parts.none { it is UIMessagePart.Tool })
     }
 
     private fun decode(vararg events: String): Pair<List<StreamChunk>, UIMessage> {

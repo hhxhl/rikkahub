@@ -1992,4 +1992,10 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_display_page_chat_scroll_mode_pin">置顶我的消息</string>
   <string name="setting_display_page_chat_scroll_mode_follow">跟随回复</string>
   <string name="setting_provider_page_interactions_server_history_desc">在 API 服务端保存交互，尽可能只发送新增上下文。需要单一 API 密钥或受支持的 Vertex 服务账号。本地聊天记录仍然保留；历史被修改或服务端状态不可用时将重新建立会话链。</string>
+  <string name="setting_google_code_execution">代码执行</string>
+  <string name="setting_google_code_execution_desc">在 Gemini 服务端沙箱执行代码。模型支持情况及费用可能不同。</string>
+  <string name="setting_google_maps">Google 地图</string>
+  <string name="setting_google_maps_desc">使用 Google 地图信息辅助回答，不会自动发送设备位置。</string>
+  <string name="setting_google_file_search">云端文件检索</string>
+  <string name="setting_google_file_search_desc">填写已有的 fileSearchStores 资源名称，以空格或逗号分隔。留空则关闭。文件在 Google API 项目中管理。</string>
 </resources>

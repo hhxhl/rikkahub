@@ -111,7 +111,7 @@ internal class InteractionsAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): TextGenerationResult = withContext(Dispatchers.IO) {
-        val fullBody = buildRequestBody(messages, params, stream = false)
+        val fullBody = buildRequestBody(messages, params, stream = false, vertexAI = providerSetting.vertexAI)
         val attempt = history.prepare(interactionHistoryScope(providerSetting, params), fullBody)
         suspend fun send(body: JsonObject): JsonObject {
             val request = buildRequest(providerSetting, params, body)
@@ -160,7 +160,7 @@ internal class InteractionsAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): Flow<StreamChunk> = flow {
-        val fullBody = buildRequestBody(messages, params, stream = true)
+        val fullBody = buildRequestBody(messages, params, stream = true, vertexAI = providerSetting.vertexAI)
         val attempt = history.prepare(interactionHistoryScope(providerSetting, params), fullBody)
         val started = AtomicBoolean(false)
         var emitted = false
@@ -283,6 +283,7 @@ internal class InteractionsAPI(
         messages: List<UIMessage>,
         params: TextGenerationParams,
         stream: Boolean,
+        vertexAI: Boolean = false,
     ): JsonObject = buildJsonObject {
         put("model", params.model.modelId)
         put("stream", stream)
@@ -321,11 +322,31 @@ internal class InteractionsAPI(
         // Interactions API 的 tools 是扁平数组，函数工具和内置工具写在同一个 key 下
         val useFunctionTools =
             params.tools.isNotEmpty() && params.model.abilities.contains(ModelAbility.TOOL)
-        val builtInTools = params.model.tools.mapNotNull { builtInTool ->
-            when (builtInTool) {
-                BuiltInTools.Search -> "google_search"
-                BuiltInTools.UrlContext -> "url_context"
-                else -> null
+        val builtInTools = buildList {
+            params.model.tools.forEach { builtInTool ->
+                when (builtInTool) {
+                    BuiltInTools.Search -> add(buildJsonObject { put("type", "google_search") })
+                    BuiltInTools.UrlContext -> add(buildJsonObject { put("type", "url_context") })
+                    else -> Unit
+                }
+            }
+            if (params.model.googleCodeExecution) {
+                add(buildJsonObject { put("type", "code_execution") })
+            }
+            if (params.model.googleMaps) {
+                // Location is optional. Do not read or forward device coordinates.
+                add(buildJsonObject { put("type", "google_maps") })
+            }
+            if (!vertexAI && params.model.googleFileSearchStores.isNotBlank()) {
+                val stores = params.model.googleFileSearchStores
+                    .split(Regex("[,\\s]+")).filter { it.isNotBlank() }.distinct()
+                require(stores.isNotEmpty() && stores.all { it.matches(Regex("fileSearchStores/[A-Za-z0-9_-]+")) }) {
+                    "File Search requires valid fileSearchStores/<id> resource names."
+                }
+                add(buildJsonObject {
+                    put("type", "file_search")
+                    putJsonArray("file_search_store_names") { stores.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
+                })
             }
         }
         val remoteTools = params.remoteMcpTools
@@ -344,9 +365,7 @@ internal class InteractionsAPI(
                         })
                     }
                 }
-                builtInTools.forEach { type ->
-                    add(buildJsonObject { put("type", type) })
-                }
+                builtInTools.forEach { add(it) }
                 remoteTools.forEach { server ->
                     require(server.approvalPolicy == RemoteMcpApprovalPolicy.NO_APPROVAL) {
                         "Gemini remote MCP requires explicit No approval."
@@ -685,9 +704,22 @@ internal fun JsonObject.interactionsServerToolResultStatus(): ServerToolStatus =
 internal fun JsonElement?.toInteractionsAnnotations(): List<UIMessageAnnotation> =
     this?.jsonArrayOrNull.orEmpty().mapNotNull { element ->
         val annotation = element.jsonObjectOrNull ?: return@mapNotNull null
-        if (annotation.stringOrNull("type") != "url_citation") return@mapNotNull null
-        val url = annotation.stringOrNull("url") ?: return@mapNotNull null
-        UIMessageAnnotation.UrlCitation(title = annotation.stringOrNull("title") ?: url, url = url)
+        val type = annotation.stringOrNull("type")
+        val url = when (type) {
+            "url_citation", "place_citation" -> annotation.stringOrNull("url")
+            "file_citation" -> annotation.stringOrNull("document_uri")
+            else -> null
+        } ?: return@mapNotNull null
+        // Only web links can be opened by the existing citation UI; retain other
+        // document references in the server tool's raw result.
+        val parsed = url.toHttpUrlOrNull() ?: return@mapNotNull null
+        if (parsed.username.isNotEmpty() || parsed.password.isNotEmpty()) return@mapNotNull null
+        val title = when (type) {
+            "place_citation" -> annotation.stringOrNull("name")?.let { "Google Maps: $it" } ?: "Google Maps"
+            "file_citation" -> annotation.stringOrNull("file_name") ?: annotation.stringOrNull("source")
+            else -> annotation.stringOrNull("title")
+        }
+        UIMessageAnnotation.UrlCitation(title = title ?: url, url = url)
     }
 
 internal fun parseInteractionsUsage(usage: JsonObject?): TokenUsage? {
