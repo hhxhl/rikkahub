@@ -1991,4 +1991,5 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_display_page_chat_scroll_mode_desc">将你的消息固定在顶部，或跟随回复一起滚动</string>
   <string name="setting_display_page_chat_scroll_mode_pin">置顶我的消息</string>
   <string name="setting_display_page_chat_scroll_mode_follow">跟随回复</string>
+  <string name="setting_provider_page_interactions_server_history_desc">在 API 服务端保存交互，尽可能只发送新增上下文。需要单一 API 密钥或受支持的 Vertex 服务账号。本地聊天记录仍然保留；历史被修改或服务端状态不可用时将重新建立会话链。</string>
 </resources>

@@ -8,6 +8,7 @@ import kotlinx.coroutines.channels.onFailure
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -41,6 +42,7 @@ import me.rerere.ai.ui.ServerToolMetadata
 import me.rerere.ai.ui.ServerToolProtocol
 import me.rerere.ai.ui.ServerToolStatus
 import me.rerere.ai.ui.StreamChunk
+import me.rerere.ai.ui.StreamChunkHandler
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessageAnnotation
 import me.rerere.ai.ui.UIMessagePart
@@ -69,6 +71,7 @@ import okhttp3.Response
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import kotlin.time.Clock
+import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "InteractionsAPI"
 
@@ -88,8 +91,8 @@ internal fun ProviderSetting.Google.interactionsUrl(): String {
 /**
  * Gemini Interactions API (`POST /v1beta/interactions`)，也用于 Vertex AI 服务账号。
  *
- * 对话历史由客户端管理（分支、编辑、重新生成），因此始终使用无状态模式：`store=false`，
- * 每次请求在 `input` 中回传完整的 step 列表，而不是依赖 `previous_interaction_id`。
+ * 默认由客户端管理完整历史（store=false）。可选的服务端历史仅在已验证的
+ * 请求前缀上使用 previous_interaction_id；编辑、截断或更换配置时重新建立链。
  *
  * 鉴权（API key 或服务账号 access token）由 [authorize] 注入。
  */
@@ -97,21 +100,58 @@ internal class InteractionsAPI(
     private val client: OkHttpClient,
     private val authorize: suspend (ProviderSetting.Google, Request) -> Request = { _, request -> request },
 ) {
+    private val history = InteractionHistory()
+    private val noRetryClient by lazy { client.newBuilder().retryOnConnectionFailure(false).build() }
+
+    private fun requestClient(params: TextGenerationParams): OkHttpClient =
+        if (params.remoteMcpTools.isNotEmpty()) noRetryClient else client
+
     suspend fun generateText(
         providerSetting: ProviderSetting.Google,
         messages: List<UIMessage>,
         params: TextGenerationParams,
     ): TextGenerationResult = withContext(Dispatchers.IO) {
-        val requestBody = buildRequestBody(messages, params, stream = false)
-        val request = buildRequest(providerSetting, params, requestBody)
-
-        // await() waits for the response headers; reading the body can still block.
-        client.newCall(request).await().use { response ->
-            if (!response.isSuccessful) {
-                throw Exception("Failed to get response: ${response.code} ${response.body.string()}")
+        val fullBody = buildRequestBody(messages, params, stream = false)
+        val attempt = history.prepare(interactionHistoryScope(providerSetting, params), fullBody)
+        suspend fun send(body: JsonObject): JsonObject {
+            val request = buildRequest(providerSetting, params, body)
+            return requestClient(params).newCall(request).await().use { response ->
+                val raw = response.body.string()
+                if (!response.isSuccessful) {
+                    if (isPreviousInteractionMissing(response.code, raw)) throw PreviousInteractionMissing()
+                    throw Exception("Failed to get response: ${response.code} $raw")
+                }
+                json.parseToJsonElement(raw).jsonObject
             }
-            val bodyJson = json.parseToJsonElement(response.body.string()).jsonObject
-            parseInteraction(bodyJson, fallbackModel = params.model.modelId)
+        }
+        val response = try {
+            send(attempt.body)
+        } catch (e: PreviousInteractionMissing) {
+            if (!attempt.continued) throw e
+            history.invalidate(attempt)
+            send(attempt.fullBody)
+        }
+        val result = parseInteraction(response, fallbackModel = params.model.modelId)
+        if (response["continuation_token"] == null) {
+            rememberHistory(attempt, result.id, result.finishReason, result.message)
+        }
+        result
+    }
+
+    private fun rememberHistory(
+        attempt: InteractionHistory.Attempt,
+        id: String?,
+        status: String?,
+        message: UIMessage,
+    ) {
+        if (attempt.scope == null || id.isNullOrBlank()) return
+        // Normalize via the same serializer used for the next request. Failure to
+        // reconstruct a prefix must not affect an otherwise successful generation.
+        runCatching {
+            val output = buildInput(listOf(message)).filterNot {
+                it.jsonObjectOrNull?.stringOrNull("type") == "function_result"
+            }
+            history.remember(attempt, id, status, output)
         }
     }
 
@@ -119,15 +159,44 @@ internal class InteractionsAPI(
         providerSetting: ProviderSetting.Google,
         messages: List<UIMessage>,
         params: TextGenerationParams,
+    ): Flow<StreamChunk> = flow {
+        val fullBody = buildRequestBody(messages, params, stream = true)
+        val attempt = history.prepare(interactionHistoryScope(providerSetting, params), fullBody)
+        val started = AtomicBoolean(false)
+        var emitted = false
+        try {
+            streamRequest(providerSetting, params, attempt.body, attempt) { started.set(true) }.collect {
+                emitted = true
+                emit(it)
+            }
+        } catch (e: PreviousInteractionMissing) {
+            // An interaction may already have executed a remote tool even before
+            // visible text arrives. Never replay after any accepted server event.
+            if (!attempt.continued || started.get() || emitted) throw e
+            history.invalidate(attempt)
+            streamRequest(providerSetting, params, attempt.fullBody, attempt) {}.collect { emit(it) }
+        }
+    }.flowOn(Dispatchers.IO)
+
+    private fun streamRequest(
+        providerSetting: ProviderSetting.Google,
+        params: TextGenerationParams,
+        requestBody: JsonObject,
+        attempt: InteractionHistory.Attempt,
+        onStarted: () -> Unit,
     ): Flow<StreamChunk> = callbackFlow {
-        val requestBody = buildRequestBody(messages, params, stream = true)
         val request = buildRequest(providerSetting, params, requestBody)
-
-
         val decoder = InteractionsStreamDecoder(fallbackModel = params.model.modelId)
+        val handler = if (attempt.scope != null) StreamChunkHandler(params.model) else null
+        var captured: List<UIMessage>? = handler?.let { listOf(UIMessage.user("")) }
 
         fun sendChunks(chunks: Iterable<StreamChunk>) {
             chunks.forEach { chunk ->
+                if (handler != null) {
+                    captured = captured?.let { current ->
+                        runCatching { handler.handle(current, chunk) }.getOrNull()
+                    }
+                }
                 trySend(chunk).onFailure {
                     Log.w(TAG, "onEvent: chunk dropped")
                 }
@@ -142,9 +211,17 @@ internal class InteractionsAPI(
                 data: String
             ) {
                 try {
+                    onStarted()
                     val result = decoder.accept(SseEvent(id = id, event = type, data = data))
                     sendChunks(result.chunks)
-                    if (result.completed) close()
+                    if (result.completed) {
+                        val terminal = decoder.completedInteraction
+                        val message = captured?.lastOrNull()?.takeIf { it.role == MessageRole.ASSISTANT }
+                        if (terminal != null && message != null && terminal["continuation_token"] == null) {
+                            rememberHistory(attempt, terminal.stringOrNull("id"), terminal.stringOrNull("status"), message)
+                        }
+                        close()
+                    }
                 } catch (e: Throwable) {
                     Log.e(TAG, "Failed to parse stream event (${e.javaClass.simpleName})")
                     close(e)
@@ -155,6 +232,10 @@ internal class InteractionsAPI(
                 var exception = t
 
                 val bodyRaw = response?.body?.stringSafe()
+                if (isPreviousInteractionMissing(response?.code, bodyRaw)) {
+                    close(PreviousInteractionMissing())
+                    return
+                }
                 try {
                     if (!bodyRaw.isNullOrBlank()) {
                         exception = json.parseToJsonElement(bodyRaw).parseErrorDetail()
@@ -174,7 +255,7 @@ internal class InteractionsAPI(
             }
         }
 
-        val eventSource = client.newEventSource(request, listener)
+        val eventSource = requestClient(params).newEventSource(request, listener)
 
         awaitClose {
             eventSource.cancel()

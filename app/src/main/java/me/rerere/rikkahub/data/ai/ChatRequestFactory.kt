@@ -332,6 +332,8 @@ class ChatRequestFactory(
                 // 助手的输出上限是给聊天回复定的，结构化摘要写不完会被截断；max_tokens 不属于请求前缀，改了不影响缓存
                 params = params.copy(
                     maxTokens = null,
+                    // Compression is a separate request; do not extend the Gemini chat's stored chain.
+                    sessionId = if (turn.providerSetting is ProviderSetting.Google) null else params.sessionId,
                     // An automatic summary must never initiate an MCP write, including
                     // on a server configured to execute without approval.
                     remoteMcpTools = if (turn.providerSetting is ProviderSetting.Google) emptyList()

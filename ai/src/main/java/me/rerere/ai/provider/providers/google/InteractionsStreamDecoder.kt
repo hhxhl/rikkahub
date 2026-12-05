@@ -29,6 +29,9 @@ internal class InteractionsStreamDecoder(
     private var model: String? = null
     private var status: String? = null
     private var finished = false
+    // Only an explicit terminal event can establish a reusable server checkpoint.
+    var completedInteraction: JsonObject? = null
+        private set
 
     override fun accept(event: SseEvent): DecodeResult {
         if (finished) return DecodeResult(completed = true)
@@ -49,6 +52,7 @@ internal class InteractionsStreamDecoder(
             "interaction.completed" -> {
                 val interaction = payload["interaction"]?.jsonObjectOrNull
                 captureInteraction(interaction)
+                completedInteraction = interaction
                 DecodeResult(
                     chunks = buildList {
                         parseInteractionsUsage(interaction?.get("usage")?.jsonObjectOrNull)?.let {

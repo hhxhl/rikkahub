@@ -645,6 +645,14 @@ private fun ProviderConfigureGoogle(
                     { Text("Vertex AI only supports the global, us and eu locations; other locations use generateContent") }
                 } else null,
             )
+            if (provider.useInteractionsApi && (!provider.vertexAI || provider.location in setOf("global", "us", "eu"))) {
+                switchItem(
+                    checked = provider.serverManagedHistory,
+                    onCheckedChange = { onEdit(provider.copy(serverManagedHistory = it)) },
+                    headlineContent = { Text(stringResource(R.string.setting_provider_page_server_history)) },
+                    supportingContent = { Text(stringResource(R.string.setting_provider_page_interactions_server_history_desc)) },
+                )
+            }
         }
     }
 

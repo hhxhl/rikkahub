@@ -1989,4 +1989,5 @@
   <string name="setting_display_page_chat_scroll_mode_desc">Keep your message at the top, or scroll along with the reply</string>
   <string name="setting_display_page_chat_scroll_mode_pin">Pin my message</string>
   <string name="setting_display_page_chat_scroll_mode_follow">Follow reply</string>
+  <string name="setting_provider_page_interactions_server_history_desc">Store interactions on the API server and send only new context when possible. Requires a single API key or a supported Vertex service account. Local history is kept. Edited history or unavailable server state starts a new chain.</string>
 </resources>

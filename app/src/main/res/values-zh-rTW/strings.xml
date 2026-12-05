@@ -1973,4 +1973,5 @@
   <string name="setting_display_page_chat_scroll_mode_desc">讓您的訊息保持在頂端，或隨回覆一起捲動</string>
   <string name="setting_display_page_chat_scroll_mode_pin">釘選我的訊息</string>
   <string name="setting_display_page_chat_scroll_mode_follow">跟隨回覆</string>
+  <string name="setting_provider_page_interactions_server_history_desc">在 API 伺服器儲存互動，盡可能只傳送新增上下文。需要單一 API 金鑰或受支援的 Vertex 服務帳號。本機聊天記錄仍然保留；歷史被修改或伺服器狀態不可用時將重新建立對話鏈。</string>
 </resources>
