@@ -380,7 +380,18 @@ class ResponseAPI(
                         put("content", systemPrompt)
                     })
                 }
-                buildMessages(messages).forEach { add(it) }
+                // A model's private reasoning state is not portable to another model.
+                // Preserve the stored messages and replay only their public content.
+                val compatibleMessages = messages.map { message ->
+                    if (message.role == MessageRole.ASSISTANT &&
+                        message.modelId != null && message.modelId != params.model.id
+                    ) {
+                        message.copy(parts = message.parts.filterNot { it is UIMessagePart.Reasoning })
+                    } else {
+                        message
+                    }
+                }
+                buildMessages(compatibleMessages, capabilities.supportsPlaintextReasoningReplay).forEach { add(it) }
             }
 
             // reasoning
@@ -459,7 +470,10 @@ class ResponseAPI(
         return if (capabilities.chatGptPlanUsage) body.asChatGptPlanRequest() else body
     }
 
-    internal fun buildMessages(messages: List<UIMessage>) = buildJsonArray {
+    internal fun buildMessages(
+        messages: List<UIMessage>,
+        supportsPlaintextReasoningReplay: Boolean = true,
+    ) = buildJsonArray {
         messages
             .filter { message ->
                 message.role != MessageRole.SYSTEM && (
@@ -471,14 +485,18 @@ class ResponseAPI(
             }
             .forEach { message ->
                 if (message.role == MessageRole.ASSISTANT) {
-                    addAssistantItems(message, message === messages.lastOrNull())
+                    addAssistantItems(message, message === messages.lastOrNull(), supportsPlaintextReasoningReplay)
                 } else {
                     addUserItems(message)
                 }
             }
     }
 
-    private fun JsonArrayBuilder.addAssistantItems(message: UIMessage, active: Boolean) {
+    private fun JsonArrayBuilder.addAssistantItems(
+        message: UIMessage,
+        active: Boolean,
+        supportsPlaintextReasoningReplay: Boolean,
+    ) {
         val groups = groupPartsByToolBoundary(message.parts)
         val contentBuffer = mutableListOf<UIMessagePart>()
 
@@ -491,6 +509,14 @@ class ResponseAPI(
                             is UIMessagePart.Reasoning -> {
                                 val reasoningMetadata = part.metadataAs<OpenAIReasoningMetadata>()
                                 val reasoningId = reasoningMetadata?.reasoningId
+                                // Codex does not accept arbitrary reasoning_text input. In
+                                // particular, local and Chat Completions thoughts have no
+                                // native Responses item identity or encrypted state.
+                                if (!supportsPlaintextReasoningReplay &&
+                                    reasoningId.isNullOrBlank() && reasoningMetadata?.encryptedContent.isNullOrBlank()
+                                ) {
+                                    return@forEach
+                                }
                                 if (reasoningId != null && !emittedReasoningIds.add(reasoningId)) {
                                     return@forEach
                                 }
@@ -525,7 +551,7 @@ class ResponseAPI(
                                     val content = reasoningParts
                                         .filter { it.reasoningType == ReasoningType.REASONING_TEXT }
                                         .filter { it.reasoning.isNotEmpty() }
-                                    if (encryptedContent == null && content.isNotEmpty()) {
+                                    if (supportsPlaintextReasoningReplay && encryptedContent == null && content.isNotEmpty()) {
                                         put("content", buildJsonArray {
                                             content.forEach {
                                                 add(buildJsonObject {
@@ -925,6 +951,8 @@ internal data class ResponseProviderCapabilities(
         String,
     ) -> String? = { level, _ -> level.effort.takeIf { level != ReasoningLevel.AUTO } },
     val chatGptPlanUsage: Boolean = false,
+    // Some Responses-compatible services accept raw reasoning_text; Codex does not.
+    val supportsPlaintextReasoningReplay: Boolean = true,
 )
 
 internal fun resolveResponseProviderCapabilities(host: String): ResponseProviderCapabilities {

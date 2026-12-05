@@ -378,6 +378,34 @@ class ResponseApiRequestMessageTest {
     }
 
     @Test
+    fun `responses request drops foreign model reasoning without changing same model replay`() {
+        val model = Model(modelId = "target-model")
+        val other = Model(modelId = "other-model")
+        fun reply(source: Model, reason: String, answer: String) = UIMessage(
+            role = MessageRole.ASSISTANT,
+            modelId = source.id,
+            parts = listOf(UIMessagePart.Reasoning(
+                reasoning = reason,
+                metadata = OpenAIReasoningMetadata(reasoningId = "rs_${source.modelId}").toMetadata(),
+            ), UIMessagePart.Text(answer)),
+        )
+        val body = api.buildRequestBody(
+            ResponseProviderCapabilities(),
+            listOf(UIMessage.user("one"), reply(other, "foreign thought", "first answer"),
+                UIMessage.user("two"), reply(model, "native thought", "second answer"), UIMessage.user("three")),
+            TextGenerationParams(model = model),
+            stream = true,
+        )
+        val input = body["input"]!!.jsonArray
+        val reasoning = input.map { it.jsonObject }.filter { it["type"]?.jsonPrimitive?.content == "reasoning" }.single()
+        assertEquals("rs_target-model", reasoning["id"]!!.jsonPrimitive.content)
+        assertEquals("native thought", reasoning["content"]!!.jsonArray.single().jsonObject["text"]!!.jsonPrimitive.content)
+        assertTrue(input.toString().contains("first answer"))
+        assertTrue(input.toString().contains("second answer"))
+        assertFalse(input.toString().contains("foreign thought"))
+    }
+
+    @Test
     fun `volc response api should not include reasoning summary`() {
         val providerSetting = ProviderSetting.OpenAI(
             baseUrl = "https://ark.cn-beijing.volces.com/api/v3"

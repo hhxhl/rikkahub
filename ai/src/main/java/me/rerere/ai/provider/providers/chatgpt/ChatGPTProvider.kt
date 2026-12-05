@@ -59,6 +59,7 @@ internal val CODEX_CAPABILITIES = ResponseProviderCapabilities(
     systemMessageRole = "developer",
     supportsSamplingParams = false,
     alwaysIncludeEncryptedContent = true,
+    supportsPlaintextReasoningReplay = false,
 )
 
 /**

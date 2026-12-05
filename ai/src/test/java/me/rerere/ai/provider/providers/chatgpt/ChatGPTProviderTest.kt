@@ -3,8 +3,9 @@ package me.rerere.ai.provider.providers.chatgpt
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import me.rerere.ai.provider.BuiltInTools
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.core.Tool
+import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
@@ -15,7 +16,10 @@ import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.UsageWindow
 import me.rerere.ai.provider.providers.openai.ResponseAPI
 import me.rerere.ai.provider.supportsBuiltInSearch
+import me.rerere.ai.ui.OpenAIReasoningMetadata
 import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
+import me.rerere.ai.ui.toMetadata
 import me.rerere.ai.util.json
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -137,6 +141,75 @@ class ChatGPTProviderTest {
         assertEquals(1, body["include"]!!.jsonArray.size)
         assertTrue("reasoning" in body)
         assertNull(body["prompt_cache_key"])
+    }
+
+    @Test
+    fun `codex and official subscription ignore foreign and untyped raw thoughts but keep visible history`() {
+        val model = Model(modelId = "gpt-5.5")
+        val other = Model(modelId = "local-model")
+        val messages = listOf(
+            UIMessage.user("first question"),
+            UIMessage(
+                role = MessageRole.ASSISTANT,
+                modelId = other.id,
+                parts = listOf(
+                    UIMessagePart.Reasoning("foreign reasoning", metadata = OpenAIReasoningMetadata(
+                        reasoningId = "rs_foreign",
+                        encryptedContent = "foreign state",
+                    ).toMetadata()),
+                    UIMessagePart.Text("first answer"),
+                ),
+            ),
+            UIMessage.user("second question"),
+            UIMessage(
+                role = MessageRole.ASSISTANT,
+                parts = listOf(
+                    UIMessagePart.Reasoning("legacy local reasoning"),
+                    UIMessagePart.Text("second answer"),
+                ),
+            ),
+            UIMessage.user("hello"),
+        )
+        for (capabilities in listOf(CODEX_CAPABILITIES, CODEX_CAPABILITIES.copy(chatGptPlanUsage = true))) {
+            val body = api.buildRequestBody(capabilities, messages, TextGenerationParams(model = model), stream = true)
+            val input = body["input"]!!.jsonArray
+            assertEquals(5, input.size)
+            assertFalse(input.any { it.jsonObject["type"]?.jsonPrimitive?.content == "reasoning" })
+            assertTrue(input.toString().contains("first answer"))
+            assertTrue(input.toString().contains("second answer"))
+            assertTrue(input.toString().contains("hello"))
+        }
+        assertEquals("foreign reasoning", (messages[1].parts.first() as UIMessagePart.Reasoning).reasoning)
+    }
+
+    @Test
+    fun `codex preserves native encrypted state and omits plaintext reasoning content`() {
+        val model = Model(modelId = "gpt-5.5")
+        val messages = listOf(
+            UIMessage.user("question"),
+            UIMessage(
+                role = MessageRole.ASSISTANT,
+                modelId = model.id,
+                parts = listOf(
+                    UIMessagePart.Reasoning("native plaintext", metadata = OpenAIReasoningMetadata(
+                        reasoningId = "rs_native", encryptedContent = "native state",
+                    ).toMetadata()),
+                    UIMessagePart.Reasoning("native unencrypted", metadata = OpenAIReasoningMetadata(
+                        reasoningId = "rs_unencrypted",
+                    ).toMetadata()),
+                    UIMessagePart.Text("answer"),
+                ),
+            ),
+            UIMessage.user("next"),
+        )
+        val input = codexBody(messages, TextGenerationParams(model = model))["input"]!!.jsonArray
+        val reasoning = input.map { it.jsonObject }.filter { it["type"]?.jsonPrimitive?.content == "reasoning" }
+        assertEquals(2, reasoning.size)
+        assertEquals("rs_native", reasoning[0]["id"]!!.jsonPrimitive.content)
+        assertEquals("native state", reasoning[0]["encrypted_content"]!!.jsonPrimitive.content)
+        assertEquals("rs_unencrypted", reasoning[1]["id"]!!.jsonPrimitive.content)
+        assertTrue(reasoning.none { "content" in it })
+        assertTrue(input.toString().contains("answer"))
     }
 
     @Test
