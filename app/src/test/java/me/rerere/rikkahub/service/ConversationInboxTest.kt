@@ -51,14 +51,36 @@ class ConversationInboxTest {
     }
 
     @Test
-    fun `tool approval can release reply observers without removing or resuming messages`() = runBlocking {
+    fun `tool approval preserves the active reply and queued observers across batches`() = runBlocking {
+        val queue = ConversationInbox()
+        val active = CompletableDeferred<String?>()
+        val next = CompletableDeferred<String?>()
+        val original = VoiceApprovalReply(kotlin.uuid.Uuid.random(), active)
+        queue.enqueue(text("pending"), reply = next)
+        queue.awaitApproval(original)
+        queue.awaitApproval()
+        assertTrue(original === queue.approvalReply())
+        assertTrue(queue.state.value.approvalWaiting)
+        assertNull(queue.nextMessage())
+        assertFalse(active.isCompleted)
+        assertFalse(next.isCompleted)
+        queue.finishApproval(Result.success("finished"))
+        assertEquals("finished", active.await())
+        assertFalse(queue.state.value.approvalWaiting)
+        assertTrue(next === queue.nextMessage()!!.reply)
+        assertFalse(next.isCompleted)
+    }
+
+    @Test
+    fun `stopping the queue fails the active approval reply`() = runBlocking {
         val queue = ConversationInbox()
         val reply = CompletableDeferred<String?>()
-        queue.enqueue(text("pending"), reply = reply)
-        queue.failReplyWaiters("approval required")
-        assertEquals("approval required", runCatching { reply.await() }.exceptionOrNull()?.message)
-        assertEquals(1, queue.state.value.messages.size)
-        assertFalse(queue.state.value.paused)
+        queue.awaitApproval(VoiceApprovalReply(kotlin.uuid.Uuid.random(), reply))
+        queue.pause()
+        assertTrue(queue.state.value.paused)
+        assertFalse(queue.state.value.approvalWaiting)
+        assertNull(queue.approvalReply())
+        assertTrue(runCatching { reply.await() }.exceptionOrNull() is MessageQueuePausedException)
     }
 
     @Test

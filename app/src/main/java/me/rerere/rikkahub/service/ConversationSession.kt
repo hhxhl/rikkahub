@@ -179,7 +179,9 @@ class ConversationSession(
         write: suspend (previous: Conversation?) -> Unit,
     ) {
         require(conversation.id == id)
+        inbox.finishApproval()
         cancelJobs().forEach { it.join() }
+        inbox.finishApproval()
         // 正在进行的加载结束后才替换，否则加载结果会盖掉替换后的状态
         initializationMutex.withLock {
             writeMutex.withLock {
@@ -332,6 +334,7 @@ class ConversationSession(
     @Synchronized
     fun cleanup() {
         _generationJob.value = null
+        inbox.finishApproval()
         cancelJobs()
         idleCheckJob?.cancel()
         idleCheckJob = null

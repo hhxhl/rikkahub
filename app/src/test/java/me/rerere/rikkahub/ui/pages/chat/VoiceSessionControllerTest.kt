@@ -68,7 +68,8 @@ class VoiceSessionControllerTest {
         val playback = CompletableDeferred<Unit>()
         var stopCount = 0
         var failPlayback = false
-        val voice = VoiceSessionController(scope, getString = { it.toString() }) { text ->
+        val approvalRequired = MutableStateFlow(false)
+        val voice = VoiceSessionController(scope, getString = { it.toString() }, approvalRequired = approvalRequired) { text ->
             assertTrue(asrs.last().disposed)
             CompletableDeferred<String?>().also {
                 replies.add(it)
@@ -347,6 +348,66 @@ class VoiceSessionControllerTest {
             rig.queue.pause()
             awaitCondition { rig.voice.state.value.phase == VoicePhase.Error }
             assertEquals(R.string.chat_page_voice_queue_paused.toString(), rig.voice.state.value.error)
+        } finally { rig.close() }
+    }
+
+    @Test fun `tool approval suspends capture across batches and resumes after final playback`() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.start()
+            val first = rig.recorder()
+            first.end("create event")
+            val idle = rig.recorder(first)
+            rig.approvalRequired.value = true
+            awaitCondition { rig.voice.state.value.phase == VoicePhase.AwaitingApproval }
+            assertTrue(idle.disposed)
+            assertFalse(rig.replies.single().isCompleted)
+            val count = rig.asrs.size
+
+            rig.approvalRequired.value = false
+            awaitCondition { rig.voice.state.value.phase == VoicePhase.Waiting }
+            rig.approvalRequired.value = true
+            awaitCondition { rig.voice.state.value.phase == VoicePhase.AwaitingApproval }
+            assertEquals(count, rig.asrs.size)
+            rig.replies.single().complete("Operation denied.")
+            assertEquals(count, rig.asrs.size)
+            rig.approvalRequired.value = false
+            awaitCondition { rig.voice.state.value.phase == VoicePhase.Speaking }
+            assertEquals(listOf("Operation denied."), rig.spoken)
+            assertEquals(count, rig.asrs.size)
+            rig.playback.complete(Unit)
+            rig.recorder(idle)
+            assertEquals(0, rig.voice.state.value.pendingReplies)
+        } finally { rig.close() }
+    }
+
+    @Test fun `approval without TTS resumes listening and stopping prevents late restart`() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.voice.start(
+                createAsr = { FakeAsr().also { rig.asrs.add(it) } },
+                speak = null,
+                stopSpeaking = {},
+                listenWhileReplying = false,
+            )
+            val first = rig.recorder()
+            first.end("first")
+            awaitCondition { rig.voice.state.value.phase == VoicePhase.Waiting }
+            rig.approvalRequired.value = true
+            awaitCondition { rig.voice.state.value.phase == VoicePhase.AwaitingApproval }
+            rig.approvalRequired.value = false
+            rig.replies.first().complete("done")
+            val second = rig.recorder(first)
+            second.end("second")
+            awaitCondition { rig.voice.state.value.phase == VoicePhase.Waiting }
+            rig.approvalRequired.value = true
+            awaitCondition { rig.voice.state.value.phase == VoicePhase.AwaitingApproval }
+            rig.voice.stop()
+            val count = rig.asrs.size
+            rig.approvalRequired.value = false
+            rig.replies.last().complete("late")
+            assertEquals(VoicePhase.Off, rig.voice.state.value.phase)
+            assertEquals(count, rig.asrs.size)
         } finally { rig.close() }
     }
 

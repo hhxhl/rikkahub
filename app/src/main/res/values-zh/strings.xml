@@ -1331,6 +1331,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="chat_page_voice_listening">正在聆听，说完后自动发送</string>
   <string name="chat_page_voice_transcribing">正在确认识别结果…</string>
   <string name="chat_page_voice_waiting">等待回复，结束后继续聆听</string>
+  <string name="chat_page_voice_awaiting_approval">等待工具确认，处理完成后自动恢复聆听</string>
   <string name="chat_page_voice_speaking">正在朗读，结束后继续聆听</string>
   <string name="chat_page_voice_paused">已暂停</string>
   <string name="chat_page_voice_retry">重试</string>

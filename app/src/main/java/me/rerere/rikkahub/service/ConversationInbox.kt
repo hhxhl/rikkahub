@@ -3,6 +3,7 @@ package me.rerere.rikkahub.service
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import me.rerere.ai.core.MessageRole
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.rikkahub.data.model.Conversation
@@ -37,6 +38,7 @@ data class QueuedNotice(
 data class InboxState(
     val items: List<InboxItem> = emptyList(),
     val paused: Boolean = false,
+    val approvalWaiting: Boolean = false,
 ) {
     val messages: List<QueuedMessage> get() = items.filterIsInstance<QueuedMessage>()
     val notices: List<QueuedNotice> get() = items.filterIsInstance<QueuedNotice>()
@@ -62,6 +64,22 @@ internal fun unreferencedQueuedAttachmentUrls(
     return previous.parts.localFileUrls() - retainedParts.localFileUrls()
 }
 
+/** In-memory observer of the original voice turn, including its approval continuations. */
+internal data class VoiceApprovalReply(
+    val userMessageId: Uuid,
+    val reply: CompletableDeferred<String?>,
+) {
+    fun textFrom(conversation: Conversation): String? {
+        val messages = conversation.currentMessages
+        val index = messages.indexOfFirst { it.id == userMessageId && it.role == MessageRole.USER }
+        if (index < 0) return null
+        return messages.drop(index + 1)
+            .takeWhile { it.role != MessageRole.USER || it.isSynthetic || it.isContextCheckpoint }
+            .filter { it.role == MessageRole.ASSISTANT }
+            .joinToString("\n") { it.toText() }
+    }
+}
+
 /** Pending input is kept outside conversation history until dispatched. */
 class MessageQueuePausedException : IllegalStateException()
 
@@ -73,6 +91,7 @@ class MessageQueuePausedException : IllegalStateException()
 class ConversationInbox {
     private val mutableState = MutableStateFlow(InboxState())
     val state = mutableState.asStateFlow()
+    private var voiceApprovalReply: VoiceApprovalReply? = null
 
     @Synchronized
     fun enqueue(parts: List<UIMessagePart>, answer: Boolean = true, reply: CompletableDeferred<String?>? = null) {
@@ -118,7 +137,7 @@ class ConversationInbox {
     @Synchronized
     fun takeNext(): InboxTurn? {
         val current = state.value
-        if (current.paused) return null
+        if (current.paused || current.approvalWaiting) return null
         val head = current.messages.firstOrNull()
         if (head != null && !head.isEditing) {
             mutableState.value = current.copy(items = current.items.filterNot { it.id == head.id })
@@ -174,13 +193,33 @@ class ConversationInbox {
     @Synchronized
     fun pause() {
         mutableState.value = state.value.copy(paused = true)
+        finishApproval(Result.failure(MessageQueuePausedException()))
         state.value.messages.forEach { it.reply?.completeExceptionally(MessageQueuePausedException()) }
     }
 
-    fun failReplyWaiters(message: String) {
-        state.value.messages.forEach {
-            it.reply?.completeExceptionally(IllegalStateException(message))
+    @Synchronized
+    internal fun awaitApproval(reply: VoiceApprovalReply? = null) {
+        if (reply != null) {
+            check(voiceApprovalReply == null || voiceApprovalReply === reply)
+            voiceApprovalReply = reply
         }
+        mutableState.value = state.value.copy(approvalWaiting = true)
+    }
+
+    @Synchronized
+    internal fun approvalReply(): VoiceApprovalReply? = voiceApprovalReply
+
+    @Synchronized
+    internal fun finishApproval(result: Result<String?> = Result.success(null)) {
+        val reply = voiceApprovalReply
+        voiceApprovalReply = null
+        // Resolve the original reply before releasing the approval gate. The voice
+        // controller also handles out-of-order delivery of these two events.
+        result.fold(
+            onSuccess = { reply?.reply?.complete(it) },
+            onFailure = { reply?.reply?.completeExceptionally(it) },
+        )
+        mutableState.value = state.value.copy(approvalWaiting = false)
     }
 
     @Synchronized

@@ -49,6 +49,7 @@ import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.data.model.NodeFavoriteTarget
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.repository.FavoriteRepository
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellTask
@@ -92,7 +93,13 @@ class ChatVM(
     private var savedDraft = ChatDraft()
     private var incomingContentHandled = false
 
-    val voiceSession = VoiceSessionController(viewModelScope, context::getString) {
+    val voiceSession = VoiceSessionController(
+        viewModelScope,
+        context::getString,
+        approvalRequired = combine(conversation, chatService.getInboxFlow(_conversationId)) { current, inbox ->
+            current.isAwaitingToolApproval || inbox.approvalWaiting
+        }.distinctUntilChanged(),
+    ) {
         chatService.enqueueVoiceMessage(_conversationId, it)
     }
 

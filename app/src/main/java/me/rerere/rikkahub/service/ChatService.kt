@@ -80,6 +80,7 @@ import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.model.lastContextTokens
 import me.rerere.rikkahub.data.model.lastContextHistoryTrimmed
 import me.rerere.rikkahub.data.model.localFileUrls
+import me.rerere.rikkahub.data.model.pendingToolCalls
 import me.rerere.rikkahub.data.model.replaceUserRegexes
 import me.rerere.rikkahub.data.model.selectBranch
 import me.rerere.rikkahub.data.model.toMessageNode
@@ -247,8 +248,10 @@ class ChatService(
     private fun onSessionGenerationFinished(session: ConversationSession, cause: Throwable?) {
         // 取消只来自停止（已自行暂停）或删除，这里再暂停会盖掉停止后用户发送时恢复的队列
         if (cause != null && cause !is CancellationException) session.inbox.pause()
-        if (session.state.value.isAwaitingToolApproval) {
-            session.inbox.failReplyWaiters(context.getString(R.string.chat_page_voice_tool_approval))
+        when {
+            cause != null -> session.inbox.finishApproval(Result.failure(cause))
+            session.state.value.isAwaitingToolApproval -> session.inbox.awaitApproval()
+            session.inbox.state.value.approvalWaiting -> session.inbox.finishApproval()
         }
         appScope.launch {
             // 先压缩再处理收件箱：压缩任务结束时会再回到这里
@@ -412,7 +415,14 @@ class ChatService(
      */
     private suspend fun mutate(conversationId: Uuid, transform: (Conversation) -> Conversation): Conversation =
         withLoadedSession(conversationId) { session ->
-            session.update(transform)
+            synchronized(session) {
+                val before = session.state.value.pendingToolCalls.map { it.toolCallId }.toSet()
+                val updated = session.update(transform)
+                if (before != updated.pendingToolCalls.map { it.toolCallId }.toSet()) {
+                    // A deleted or changed approval branch must not own the next voice reply.
+                    session.inbox.finishApproval()
+                }
+            }
             session.flush().also { dispatchInbox(conversationId) }
         }
 
@@ -508,9 +518,8 @@ class ChatService(
             check(!session.inbox.state.value.paused || session.inbox.state.value.messages.isEmpty()) {
                 context.getString(R.string.chat_page_voice_resume_queue)
             }
-            check(!session.state.value.isAwaitingToolApproval) {
-                context.getString(R.string.chat_page_voice_tools_before_resume)
-            }
+            // A final speech callback can race with the approval pause. Keep the
+            // accepted utterance in the queue; dispatchInbox cannot cross approval.
             if (session.inbox.state.value.messages.isEmpty()) session.inbox.resume()
             session.inbox.enqueue(listOf(UIMessagePart.Text(text)), reply = reply)
             dispatchInbox(conversationId)
@@ -558,7 +567,8 @@ class ChatService(
                 val assistant = settingsStore.awaitLoaded().getStoredAssistantOf(session.state.value)
                 val processedContent = queued.parts.replaceUserRegexes(assistant)
 
-                val previousIds = session.state.value.currentMessages.mapTo(HashSet()) { it.id }
+                val userMessage = UIMessage(role = MessageRole.USER, parts = processedContent)
+                val voiceReply = queued.reply?.let { VoiceApprovalReply(userMessage.id, it) }
                 // 等待中的通知存成用户消息之前的节点：写进回复的话，重新生成时就丢了。
                 // 不回复时留在收件箱，这一轮结束后单独开一轮
                 val notices = if (queued.answer) session.inbox.takeNotices() else emptyList()
@@ -566,10 +576,7 @@ class ChatService(
                     it.copy(
                         messageNodes = it.messageNodes +
                             listOfNotNull(notices.takeIf { n -> n.isNotEmpty() }?.toNoticeNode()) +
-                            UIMessage(
-                                role = MessageRole.USER,
-                                parts = processedContent,
-                            ).toMessageNode(),
+                            userMessage.toMessageNode(),
                     )
                 }
                 session.flush()
@@ -577,15 +584,14 @@ class ChatService(
 
                 val result = if (queued.answer) runTurn(session) else null
 
-                queued.reply?.completeWith(runCatching {
-                    check(result != TurnResult.Failed) { context.getString(R.string.chat_page_voice_generation_failed) }
-                    check((result as? TurnResult.Finished)?.reason !is AgentFinishReason.AwaitingApproval) {
-                        context.getString(R.string.chat_page_voice_tool_approval)
-                    }
-                    session.state.value.currentMessages
-                        .filter { it.id !in previousIds && it.role == MessageRole.ASSISTANT }
-                        .joinToString("\n") { it.toText() }
-                })
+                if ((result as? TurnResult.Finished)?.reason is AgentFinishReason.AwaitingApproval) {
+                    session.inbox.awaitApproval(voiceReply)
+                } else if (voiceReply != null) {
+                    voiceReply.reply.completeWith(runCatching {
+                        check(result != TurnResult.Failed) { context.getString(R.string.chat_page_voice_generation_failed) }
+                        voiceReply.textFrom(session.state.value)
+                    })
+                }
                 // Voice owns playback, including when its observer has already left the page.
                 // The ordinary autoplay collector must not read a late voice reply again.
                 if (queued.reply == null) _generationDoneFlow.emit(conversationId)
@@ -660,6 +666,7 @@ class ChatService(
                     ensureInitialized(session)
                     val node = session.state.value.getMessageNodeByMessageId(messageId)
                         ?: return@launchGenerationJob
+                    session.inbox.finishApproval()
 
                     if (node.role == MessageRole.USER) {
                         session.tryUpdate { conversation ->
@@ -714,16 +721,27 @@ class ChatService(
                             else -> ToolApprovalState.Denied(reason)
                         }
 
+                        if (session.state.value.isAwaitingToolApproval) session.inbox.awaitApproval()
+                        val voiceReply = session.inbox.approvalReply()
                         val updated = session.tryUpdate { it.withToolApproval(toolCallId, newApprovalState) }
                             ?: return@afterPreviousGeneration
                         session.flush()
 
-                        // Only continue generation when all pending tools are handled
+                        // Keep the original voice observer through any number of approval batches.
                         if (!updated.isAwaitingToolApproval) {
-                            runTurn(session)
+                            val result = runTurn(session)
+                            if ((result as? TurnResult.Finished)?.reason is AgentFinishReason.AwaitingApproval) {
+                                session.inbox.awaitApproval()
+                            } else {
+                                session.inbox.finishApproval(runCatching {
+                                    check(result != TurnResult.Failed) { context.getString(R.string.chat_page_voice_generation_failed) }
+                                    voiceReply?.textFrom(session.state.value)
+                                })
+                            }
                         }
 
-                        _generationDoneFlow.emit(conversationId)
+                        // Voice owns playback even if its observer has left the page.
+                        if (voiceReply == null) _generationDoneFlow.emit(conversationId)
                     }
                 } catch (e: Exception) {
                     reportFailure(session, e, R.string.error_title_tool_approval)

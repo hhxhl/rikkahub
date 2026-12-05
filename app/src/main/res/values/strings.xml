@@ -1311,6 +1311,7 @@
   <string name="chat_page_voice_listening">Listening; your message will be sent when you finish speaking</string>
   <string name="chat_page_voice_transcribing">Finalizing transcription…</string>
   <string name="chat_page_voice_waiting">Waiting for the reply; listening will resume afterward</string>
+  <string name="chat_page_voice_awaiting_approval">Waiting for tool approval; listening will resume after the reply</string>
   <string name="chat_page_voice_speaking">Reading aloud; listening will resume afterward</string>
   <string name="chat_page_voice_paused">Paused</string>
   <string name="chat_page_voice_retry">Retry</string>
