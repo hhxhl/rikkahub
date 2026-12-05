@@ -18,23 +18,36 @@ internal fun remoteMcpTools(
             it.commonOptions.executionMode == McpExecutionMode.SERVER
     }
     if (enabled.isEmpty()) return emptyList()
-    // Any compatible Responses endpoint may execute remote MCP. The user must
-    // trust that provider with the MCP credentials and verify its protocol support.
-    require(provider is ProviderSetting.OpenAI && provider.useResponseApi) {
-        "Server MCP requires a compatible Responses API with remote MCP support."
+    // The selected model endpoint receives MCP credentials; never silently downgrade approval.
+    val openAI = provider as? ProviderSetting.OpenAI
+    val google = provider as? ProviderSetting.Google
+    val useGoogleMcp = google?.let { it.useInteractionsApi && !it.vertexAI } == true
+    require(openAI?.useResponseApi == true || useGoogleMcp) {
+        "Server MCP requires a compatible Responses API or Gemini Interactions API."
     }
-    require(provider.baseUrl.toHttpUrlOrNull()?.let {
+    val api = provider as ProviderSetting.ApiKey
+    if (useGoogleMcp) {
+        require(enabled.all { it is McpServerConfig.StreamableHTTPServer }) {
+            "Gemini remote MCP requires Streamable HTTP, not SSE."
+        }
+        require(enabled.all { it.commonOptions.remoteApprovalPolicy == RemoteMcpApprovalPolicy.NO_APPROVAL }) {
+            "Gemini remote MCP does not support read-only annotation filtering or write approval. Select No approval explicitly with a restricted token, or use client execution."
+        }
+    }
+    require(api.baseUrl.toHttpUrlOrNull()?.let {
         it.isHttps && it.username.isEmpty() && it.password.isEmpty()
     } == true) {
         "Server MCP requires an HTTPS API endpoint without embedded credentials."
     }
     require(enabled.none { it.commonOptions.remoteApprovalPolicy != RemoteMcpApprovalPolicy.READ_ONLY } ||
-        provider.apiKey.trim().let { it.isNotBlank() && !it.contains(Regex("[\\s,]")) }) {
+        api.apiKey.trim().let { it.isNotBlank() && !it.contains(Regex("[\\s,]")) }) {
         "Remote MCP writes require a single API key."
     }
     val names = enabled.map { it.commonOptions.name }
-    require(names.all { it.matches(Regex("[A-Za-z0-9_-]{1,64}")) } && names.distinct().size == names.size) {
-        "Server MCP requires unique labels (letters, digits, underscores or hyphens)."
+    val labelPattern = if (useGoogleMcp) Regex("[A-Za-z0-9_]{1,64}") else Regex("[A-Za-z0-9_-]{1,64}")
+    require(names.all { it.matches(labelPattern) } && names.distinct().size == names.size) {
+        if (useGoogleMcp) "Gemini remote MCP requires unique labels without hyphens."
+        else "Server MCP requires unique labels (letters, digits, underscores or hyphens)."
     }
     return enabled.map { server ->
         val url = server.serverUrl.toHttpUrlOrNull()
@@ -56,7 +69,7 @@ internal fun remoteMcpTools(
         }
         // Bind an outstanding approval to its exact server, credential, model and policy.
         val binding = MessageDigest.getInstance("SHA-256").digest(
-            listOf(provider.id.toString(), provider.baseUrl, provider.responsesPath, provider.apiKey, modelId,
+            listOf(provider.id.toString(), api.baseUrl, openAI?.responsesPath ?: "/interactions", api.apiKey, modelId,
                 server.id.toString(), server.commonOptions.name, url.toString(),
                 authorization.orEmpty(), headers.toSortedMap().toString(),
                 server.commonOptions.remoteApprovalPolicy.name).joinToString("\u0000").toByteArray()

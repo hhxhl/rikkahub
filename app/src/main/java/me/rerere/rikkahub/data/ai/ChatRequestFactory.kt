@@ -334,8 +334,10 @@ class ChatRequestFactory(
                     maxTokens = null,
                     // An automatic summary must never initiate an MCP write, including
                     // on a server configured to execute without approval.
-                    customBody = if (params.remoteMcpTools.isEmpty()) params.customBody else
-                        params.customBody + CustomBody("tool_choice", JsonPrimitive("none")),
+                    remoteMcpTools = if (turn.providerSetting is ProviderSetting.Google) emptyList()
+                        else params.remoteMcpTools,
+                    customBody = if (params.remoteMcpTools.isEmpty() || turn.providerSetting is ProviderSetting.Google)
+                        params.customBody else params.customBody + CustomBody("tool_choice", JsonPrimitive("none")),
                 ),
             )
         }

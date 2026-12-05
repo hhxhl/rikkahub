@@ -43,6 +43,29 @@ class RemoteMcpToolsTest {
         }
     }
 
+    @Test fun geminiInteractionsRequiresExplicitNoApprovalAndStreamableHttp() {
+        val google = ProviderSetting.Google(apiKey = "test-key", useInteractionsApi = true)
+        assertThrows(IllegalArgumentException::class.java) { tools(google) }
+        val allowed = server.copy(commonOptions = server.commonOptions.copy(
+            remoteApprovalPolicy = RemoteMcpApprovalPolicy.NO_APPROVAL,
+        ))
+        fun select(config: McpServerConfig, setting: ProviderSetting = google) =
+            remoteMcpTools(listOf(config), setOf(config.id), setting, "gemini-4-hydrogen")
+        assertEquals("test-token", select(allowed).single().authorization)
+        assertThrows(IllegalArgumentException::class.java) {
+            select(allowed, google.copy(useInteractionsApi = false))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            select(allowed, google.copy(vertexAI = true))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            select(McpServerConfig.SseTransportServer(url = allowed.url, commonOptions = allowed.commonOptions))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            select(allowed.copy(commonOptions = allowed.commonOptions.copy(name = "my-server")))
+        }
+    }
+
     @Test fun defaultExecutionModeIsClient() {
         assertEquals(McpExecutionMode.CLIENT, McpCommonOptions().executionMode)
     }

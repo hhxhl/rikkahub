@@ -16,6 +16,8 @@ import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.RemoteMcpApprovalPolicy
+import me.rerere.ai.provider.RemoteMcpTool
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.stream.SseEvent
 import me.rerere.ai.ui.GoogleInteractionsMetadata
@@ -112,6 +114,49 @@ class InteractionsApiTest {
 
         // Gemini API 的 Interactions 不接受 safety_settings
         assertFalse(body.containsKey("safety_settings"))
+    }
+
+    @Test
+    fun `remote mcp is a server tool with bearer headers and explicit approval policy`() {
+        val remote = RemoteMcpTool(
+            label = "github",
+            url = "https://example.com/mcp",
+            authorization = "test-token",
+            headers = mapOf("X-Test" to "example"),
+            approvalPolicy = RemoteMcpApprovalPolicy.NO_APPROVAL,
+        )
+        val params = TextGenerationParams(
+            model = Model(modelId = "gemini-4-hydrogen", abilities = listOf(ModelAbility.TOOL)),
+            tools = listOf(testTool()),
+            remoteMcpTools = listOf(remote),
+        )
+        val body = api.buildRequestBody(listOf(UIMessage.user("hi")), params, stream = true)
+        val tools = body["tools"]!!.jsonArray
+        assertEquals(2, tools.size)
+        val mcp = tools[1].jsonObject
+        assertEquals("mcp_server", mcp["type"]!!.jsonPrimitive.content)
+        assertEquals("github", mcp["name"]!!.jsonPrimitive.content)
+        assertEquals("https://example.com/mcp", mcp["url"]!!.jsonPrimitive.content)
+        assertEquals("Bearer test-token", mcp["headers"]!!.jsonObject["Authorization"]!!.jsonPrimitive.content)
+        assertEquals("example", mcp["headers"]!!.jsonObject["X-Test"]!!.jsonPrimitive.content)
+        assertFalse(mcp.containsKey("require_approval"))
+        assertThrows(IllegalArgumentException::class.java) {
+            api.buildRequestBody(listOf(UIMessage.user("hi")),
+                params.copy(remoteMcpTools = listOf(remote.copy(approvalPolicy = RemoteMcpApprovalPolicy.READ_ONLY))),
+                stream = false)
+        }
+    }
+
+    @Test
+    fun `mcp results are parsed as server tools and not local functions`() {
+        val result = api.parseInteraction(json.parseToJsonElement(
+            """{"id":"i1","status":"completed","steps":[{"type":"mcp_server_tool_call","id":"c1","name":"search","server_name":"github","arguments":{}},{"type":"mcp_server_tool_result","call_id":"c1","name":"search","server_name":"github","result":"ok"}]}"""
+        ).jsonObject)
+        val tool = result.message.parts.single() as UIMessagePart.ServerTool
+        assertEquals("search", tool.toolName)
+        assertEquals("c1", tool.toolCallId)
+        assertEquals(ServerToolStatus.COMPLETED, tool.status)
+        assertEquals("mcp_server_tool_result", tool.metadataAs<ServerToolMetadata>()?.result?.get("type")?.jsonPrimitive?.content)
     }
 
     @Test

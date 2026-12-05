@@ -29,6 +29,7 @@ import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Modality
 import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.ProviderSetting
+import me.rerere.ai.provider.RemoteMcpApprovalPolicy
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.ai.provider.TextGenerationResult
 import me.rerere.ai.provider.providers.PartGroup
@@ -61,6 +62,7 @@ import me.rerere.common.http.sse.newEventSource
 import me.rerere.common.http.stringOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
@@ -245,7 +247,11 @@ internal class InteractionsAPI(
                 else -> null
             }
         }
-        if (useFunctionTools || builtInTools.isNotEmpty()) {
+        val remoteTools = params.remoteMcpTools
+        require(remoteTools.isEmpty() || params.model.abilities.contains(ModelAbility.TOOL)) {
+            "Gemini remote MCP requires a tool-capable model."
+        }
+        if (useFunctionTools || builtInTools.isNotEmpty() || remoteTools.isNotEmpty()) {
             putJsonArray("tools") {
                 if (useFunctionTools) {
                     params.tools.forEach { tool ->
@@ -259,6 +265,33 @@ internal class InteractionsAPI(
                 }
                 builtInTools.forEach { type ->
                     add(buildJsonObject { put("type", type) })
+                }
+                remoteTools.forEach { server ->
+                    require(server.approvalPolicy == RemoteMcpApprovalPolicy.NO_APPROVAL) {
+                        "Gemini remote MCP requires explicit No approval."
+                    }
+                    require(server.label.matches(Regex("[A-Za-z0-9_]{1,64}"))) {
+                        "Invalid Gemini MCP server name."
+                    }
+                    require(server.url.toHttpUrlOrNull()?.let {
+                        it.isHttps && it.username.isEmpty() && it.password.isEmpty()
+                    } == true) { "Gemini remote MCP requires an HTTPS server URL." }
+                    add(buildJsonObject {
+                        put("type", "mcp_server")
+                        put("name", server.label)
+                        put("url", server.url)
+                        val headers = server.headers.toMutableMap()
+                        server.authorization?.let { token ->
+                            headers.keys.filter { it.equals("Authorization", ignoreCase = true) }
+                                .forEach { headers.remove(it) }
+                            headers["Authorization"] = "Bearer $token"
+                        }
+                        if (headers.isNotEmpty()) {
+                            put("headers", buildJsonObject {
+                                headers.forEach { (name, value) -> put(name, value) }
+                            })
+                        }
+                    })
                 }
             }
         }
@@ -494,7 +527,7 @@ internal class InteractionsAPI(
                 isInteractionsServerToolCall(type) -> parts.add(
                     UIMessagePart.ServerTool(
                         toolCallId = step.stringOrNull("id") ?: "",
-                        toolName = type.removeSuffix("_call"),
+                        toolName = step.stringOrNull("name") ?: type.removeSuffix("_call"),
                         input = step["arguments"],
                         status = ServerToolStatus.IN_PROGRESS,
                         metadata = ServerToolMetadata(
@@ -519,7 +552,7 @@ internal class InteractionsAPI(
                         parts.add(
                             UIMessagePart.ServerTool(
                                 toolCallId = callId,
-                                toolName = type.removeSuffix("_result"),
+                                toolName = step.stringOrNull("name") ?: type.removeSuffix("_result"),
                                 output = step["result"],
                                 status = step.interactionsServerToolResultStatus(),
                                 metadata = resultMetadata,
