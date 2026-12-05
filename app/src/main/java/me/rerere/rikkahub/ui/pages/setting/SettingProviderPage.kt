@@ -575,13 +575,15 @@ private fun handleImageQRCode(
 @Composable
 private fun AddButton(onAdd: (ProviderSetting) -> Unit) {
     var showSheet by remember { mutableStateOf(false) }
-    val templates = remember {
+    val codexName = stringResource(R.string.setting_provider_page_type_subscription, "Codex")
+    val chatGPTName = stringResource(R.string.setting_provider_page_chatgpt_official)
+    val templates = remember(codexName, chatGPTName) {
         listOf(
             ProviderSetting.OpenAI(),
             ProviderSetting.Google(),
             ProviderSetting.Claude(),
-            ProviderSetting.ChatGPT(),
-            ProviderSetting.ChatGPT(name = "ChatGPT (Official OAuth)", officialOAuth = true),
+            ProviderSetting.ChatGPT(name = codexName),
+            ProviderSetting.ChatGPT(name = chatGPTName, officialOAuth = true),
             ProviderSetting.Grok(),
             ProviderSetting.LiteRtLocal(),
         )
@@ -657,7 +659,7 @@ private fun ProviderSetting.typeName(): String = when (this) {
     is ProviderSetting.Google -> "Google"
     is ProviderSetting.Claude -> "Claude"
     is ProviderSetting.ChatGPT -> if (officialOAuth) stringResource(R.string.setting_provider_page_chatgpt_official)
-        else stringResource(R.string.setting_provider_page_type_subscription, "ChatGPT")
+        else stringResource(R.string.setting_provider_page_type_subscription, "Codex")
     is ProviderSetting.Grok -> stringResource(R.string.setting_provider_page_type_subscription, "Grok")
     is ProviderSetting.LiteRtLocal -> "Local · LiteRT"
 }

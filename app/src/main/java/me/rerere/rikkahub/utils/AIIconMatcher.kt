@@ -73,7 +73,7 @@ fun computeAIIconByName(name: String): String? {
 }
 
 private val PATTERN_RIKKAHUB = Regex("rikka|auto")
-private val PATTERN_OPENAI = Regex("(gpt|openai|o\\d)")
+private val PATTERN_OPENAI = Regex("(gpt|openai|codex|o\\d)")
 private val PATTERN_GEMINI = Regex("(gemini|nano-banana)")
 private val PATTERN_GOOGLE = Regex("google")
 private val PATTERN_ANTHROPIC = Regex("anthropic")

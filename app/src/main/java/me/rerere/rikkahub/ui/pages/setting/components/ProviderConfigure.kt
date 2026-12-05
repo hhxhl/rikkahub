@@ -474,7 +474,7 @@ private fun ProviderConfigureAccount(
                 checked = provider.useResponsesWebSocket,
                 onCheckedChange = { onEdit(provider.copy(useResponsesWebSocket = it)) },
                 headlineContent = { Text(stringResource(R.string.setting_provider_page_responses_websocket)) },
-                supportingContent = { Text(stringResource(R.string.setting_provider_page_responses_websocket_desc)) },
+                supportingContent = { Text(stringResource(R.string.setting_provider_page_chatgpt_websocket_desc)) },
             )
             item(
                 onClick = { CustomTabsOAuthAuthorizationLauncher.launch(context, "https://chatgpt.com/#settings/usage") },
