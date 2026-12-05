@@ -828,12 +828,12 @@ class ChatService(
                         takePendingParts = session.inbox::takeNotices,
                         preferContextCompression = regenerateNodeId == null &&
                             turn.providerSetting is ProviderSetting.LiteRtLocal &&
-                            settings.enableAutoCompress && !preflightAttempted,
+                            turn.assistant.enableAutoCompress && !preflightAttempted,
                         pauseAfterTools = pause@{ message ->
                             if (!canCompress || compressionUseless) return@pause false
                             // 同一条回复只试一次，压缩失败后接着它写时不再重试
                             if (message.id == session.autoCompressedReplyId) return@pause false
-                            if (!reachesAutoCompressThreshold(turn.model, message.contextTokens(), message.contextHistoryTrimmed)) return@pause false
+                            if (!reachesAutoCompressThreshold(turn.assistant, turn.model, message.contextTokens(), message.contextHistoryTrimmed)) return@pause false
                             if (freshReply && (message.stepCount ?: 0) <= 1) {
                                 compressionUseless = true
                                 return@pause false
@@ -1122,14 +1122,16 @@ class ChatService(
     private fun launchAutoCompressIfNeeded(session: ConversationSession): Job? {
         synchronized(session) {
             val settings = settingsStore.settingsFlow.value
-            if (!settings.enableAutoCompress || !session.isInitialized) return null
+            if (!session.isInitialized) return null
             if (!session.canStartNextTurn || session.inbox.state.value.paused) return null
             val conversation = session.state.value
+            val assistant = settings.getAssistantOf(conversation)
+            if (!assistant.enableAutoCompress) return null
             val reply = conversation.currentMessages.lastOrNull { it.role == MessageRole.ASSISTANT } ?: return null
             if (reply.id == session.autoCompressedReplyId) return null
             // 已经压缩过的话检查点在回复之后，这里取到的是 null
             val model = settings.getChatModelOf(conversation) ?: return null
-            if (!reachesAutoCompressThreshold(model, conversation.lastContextTokens(), conversation.lastContextHistoryTrimmed())) return null
+            if (!reachesAutoCompressThreshold(assistant, model, conversation.lastContextTokens(), conversation.lastContextHistoryTrimmed())) return null
 
             session.autoCompressedReplyId = reply.id
             return launchCompressionJob(
@@ -1183,11 +1185,15 @@ class ChatService(
         return job
     }
 
-    private fun reachesAutoCompressThreshold(model: Model, contextTokens: Int?, historyTrimmed: Boolean = false): Boolean {
-        val settings = settingsStore.settingsFlow.value
-        if (!settings.enableAutoCompress) return false
+    private fun reachesAutoCompressThreshold(
+        assistant: Assistant,
+        model: Model,
+        contextTokens: Int?,
+        historyTrimmed: Boolean = false,
+    ): Boolean {
+        if (!assistant.enableAutoCompress) return false
         return historyTrimmed || (model.contextLength > 0 && contextTokens != null &&
-            contextTokens >= model.contextLength * settings.autoCompressThreshold)
+            contextTokens >= model.contextLength * assistant.autoCompressThreshold)
     }
 
     /**

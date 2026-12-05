@@ -17,6 +17,7 @@ import me.rerere.rikkahub.data.model.QuickMessage
 import me.rerere.rikkahub.data.model.Tag
 import me.rerere.rikkahub.data.sync.s3.S3Config
 import me.rerere.rikkahub.ui.theme.CustomTheme
+import me.rerere.rikkahub.utils.JsonInstant
 import me.rerere.search.SearchCommonOptions
 import me.rerere.search.SearchServiceOptions
 import org.junit.Assert.assertEquals
@@ -56,7 +57,10 @@ class SettingsFieldsTest {
         assertEquals(false, stored["dynamic_color"])
         assertEquals(9090, stored["web_server_port"])
         assertEquals(1.5f, stored["default_tts_playback_speed"])
-        assertEquals(0.9f, stored["auto_compress_threshold"])
+        assertFalse("enable_auto_compress" in stored)
+        assertFalse("auto_compress_threshold" in stored)
+        assertEquals(false, preferencesAssistant(stored).enableAutoCompress)
+        assertEquals(0.9f, preferencesAssistant(stored).autoCompressThreshold)
         assertEquals("title", stored["title_prompt"])
         assertEquals("00000000-0000-0000-0000-000000000001", stored["chat_model"])
         assertEquals("GPU", stored["embedding_backend"])
@@ -122,6 +126,9 @@ class SettingsFieldsTest {
     }
 }
 
+private fun preferencesAssistant(stored: Map<String, Any>): Assistant =
+    JsonInstant.decodeFromString<List<Assistant>>(stored.getValue("assistants") as String).single()
+
 private fun id(n: Int) = Uuid.parse("00000000-0000-0000-0000-%012d".format(n))
 
 // 每个字段都取了和默认值不同的值
@@ -151,11 +158,9 @@ private val SAMPLE = Settings(
     suggestionPrompt = "suggestion",
     ocrModelId = id(5),
     ocrPrompt = "ocr",
-    enableAutoCompress = false,
-    autoCompressThreshold = 0.9f,
     assistantId = id(20),
     providers = listOf(ProviderSetting.OpenAI(id = id(31), name = "Provider")),
-    assistants = listOf(Assistant(id = id(20), name = "Assistant")),
+    assistants = listOf(Assistant(id = id(20), name = "Assistant", enableAutoCompress = false, autoCompressThreshold = 0.9f)),
     assistantTags = listOf(Tag(id = id(7), name = "tag")),
     searchServices = listOf(
         SearchServiceOptions.BingLocalOptions(id = id(21)),
@@ -210,8 +215,6 @@ private val STORED_KEYS = setOf(
     "suggestion_prompt",
     "ocr_model",
     "ocr_prompt",
-    "enable_auto_compress",
-    "auto_compress_threshold",
     "providers",
     "select_assistant",
     "assistants",

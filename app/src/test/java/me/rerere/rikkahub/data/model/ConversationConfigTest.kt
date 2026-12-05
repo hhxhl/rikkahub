@@ -57,6 +57,19 @@ class ConversationConfigTest {
     }
 
     @Test
+    fun `compression policy follows the owning assistant even for a bound conversation`() {
+        val local = assistant.copy(enableAutoCompress = true, autoCompressThreshold = 0.75f)
+        val online = Assistant(enableAutoCompress = false, autoCompressThreshold = 0.9f)
+        val settings = settings(local).copy(assistantId = online.id, assistants = listOf(local, online))
+        val bound = conversation(local).bindConfig(settings)
+        assertTrue(settings.getAssistantOf(bound).enableAutoCompress)
+        assertEquals(0.75f, settings.getAssistantOf(bound).autoCompressThreshold)
+        assertFalse(settings.getAssistantOf(conversation(online)).enableAutoCompress)
+        val updated = settings.copy(assistants = listOf(local.copy(enableAutoCompress = false), online))
+        assertFalse(updated.getAssistantOf(bound).enableAutoCompress)
+    }
+
+    @Test
     fun `binding snapshots the assistant configuration`() {
         val bound = conversation().bindConfig(settings())
 

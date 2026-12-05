@@ -40,6 +40,7 @@ import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV3Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV4Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV5Migration
 import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV6Migration
+import me.rerere.rikkahub.data.datastore.migration.PreferenceStoreV7Migration
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.model.Assistant
 import java.io.File
@@ -85,6 +86,7 @@ private fun createSettingsDataStore(context: Context): DataStore<Preferences> {
                 codexName = context.getString(R.string.setting_provider_page_type_subscription, "Codex"),
                 chatGPTName = context.getString(R.string.setting_provider_page_chatgpt_official),
             ),
+            PreferenceStoreV7Migration(),
         ),
         produceFile = { file },
     )
@@ -135,7 +137,7 @@ class SettingsStore internal constructor(
         val OCR_MODEL = stringPreferencesKey("ocr_model")
         val OCR_PROMPT = stringPreferencesKey("ocr_prompt")
 
-        // 自动压缩
+        // Legacy global compression keys, read only by V7 migration.
         val ENABLE_AUTO_COMPRESS = booleanPreferencesKey("enable_auto_compress")
         val AUTO_COMPRESS_THRESHOLD = floatPreferencesKey("auto_compress_threshold")
 

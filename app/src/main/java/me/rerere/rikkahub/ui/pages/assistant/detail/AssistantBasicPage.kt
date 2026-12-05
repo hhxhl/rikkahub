@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import me.rerere.ai.provider.ModelType
 import me.rerere.rikkahub.R
+import me.rerere.rikkahub.data.datastore.AUTO_COMPRESS_THRESHOLD_RANGE
 import me.rerere.rikkahub.data.db.entity.WorkspaceEntity
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.components.ai.ModelField
@@ -47,6 +48,7 @@ import me.rerere.rikkahub.ui.components.ai.ReasoningButton
 import me.rerere.rikkahub.ui.components.ai.rememberModelListState
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.CardGroup
+import me.rerere.rikkahub.ui.components.ui.CardGroupValue
 import me.rerere.rikkahub.ui.components.ui.TagsInput
 import me.rerere.rikkahub.ui.components.ui.UIAvatar
 import me.rerere.rikkahub.ui.components.ui.switchItem
@@ -439,6 +441,32 @@ internal fun AssistantBasicContent(
                         }
                     }
                 )
+            }
+            switchItem(
+                checked = assistant.enableAutoCompress,
+                onCheckedChange = { onUpdate(assistant.copy(enableAutoCompress = it)) },
+                supportingContent = { Text(stringResource(R.string.setting_display_page_auto_compress_desc)) },
+                headlineContent = { Text(stringResource(R.string.setting_display_page_auto_compress_title)) },
+            )
+            if (assistant.enableAutoCompress) {
+                formItem(
+                    headlineContent = { Text(stringResource(R.string.setting_display_page_auto_compress_threshold_title)) },
+                    supportingContent = { Text(stringResource(R.string.setting_display_page_auto_compress_threshold_desc)) },
+                    trailingContent = {
+                        CardGroupValue("${(assistant.autoCompressThreshold * 100).roundToInt()}%")
+                    },
+                ) {
+                    Slider(
+                        value = assistant.autoCompressThreshold,
+                        onValueChange = {
+                            val value = (it * 20).roundToInt() / 20f
+                            onUpdate(assistant.copy(autoCompressThreshold = value))
+                        },
+                        valueRange = AUTO_COMPRESS_THRESHOLD_RANGE,
+                        steps = 8,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
 

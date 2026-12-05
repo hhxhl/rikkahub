@@ -237,7 +237,7 @@ class BackupManager(
             pendingRestore(context).apply { settingsJson ->
                 SettingsStore.restoreBeforeInitialization(
                     context = context,
-                    settings = json.decodeFromString<Settings>(settingsJson),
+                    settings = json.decodeFromString<Settings>(SettingsJsonMigrator.migrate(settingsJson)),
                     launchCount = json.launchCountOf(settingsJson),
                 )
             }
