@@ -40,7 +40,7 @@ internal class AgentLoop(
     private val failureGuard = FailedToolCallGuard()
     private val denialGuard = DeniedToolCallGuard()
     private val completedCalls = mutableListOf<UIMessagePart.Tool>()
-    private enum class BatchResult { Continue, RepeatedFailure, RepeatedSuccess, RepeatedDenial }
+    private enum class BatchResult { Continue, RepeatedFailure, RepeatedSuccess, Denied, RepeatedDenial }
 
     init {
         val last = request.messages.lastOrNull()
@@ -79,6 +79,11 @@ internal class AgentLoop(
                     BatchResult.RepeatedSuccess -> {
                         val final = checkNotNull(message)
                         update(final.copy(parts = final.parts + UIMessagePart.Text(hooks.repeatedToolSuccessMessage()), finishedAt = now()))
+                        return finish(AgentFinishReason.Completed)
+                    }
+                    BatchResult.Denied -> {
+                        val final = checkNotNull(message)
+                        update(final.copy(parts = final.parts + UIMessagePart.Text(hooks.toolDeniedMessage()), finishedAt = now()))
                         return finish(AgentFinishReason.Completed)
                     }
                     BatchResult.RepeatedDenial -> {
@@ -222,9 +227,15 @@ internal class AgentLoop(
         var allBlocked = tools.isNotEmpty()
         var allReused = tools.isNotEmpty()
         var allDeniedBlocked = tools.isNotEmpty()
+        var allLocallyDenied = tools.isNotEmpty()
         for (tool in tools) {
             val deniedRepeat = denialGuard.blocks(tool)
             if (!deniedRepeat) allDeniedBlocked = false
+            if (tool.remoteMcpApprovalRequest != null ||
+                (!deniedRepeat && tool.approvalState !is ToolApprovalState.Denied)
+            ) {
+                allLocallyDenied = false
+            }
             val blocked = if (deniedRepeat) denialGuard.blockedOutput() else failureGuard.blockedOutput(tool)
             if (blocked == null) allBlocked = false
             val reused = if (blocked == null) reuseSuccessfulResult(tool) else null
@@ -247,6 +258,10 @@ internal class AgentLoop(
         // deduplication for other tools (repeated reads can be legitimate).
         return when {
             allDeniedBlocked -> BatchResult.RepeatedDenial
+            // A denial-only local batch has no result requiring another model step.
+            // Still persist every denial output for history; remote MCP decisions
+            // must instead reach their original server.
+            allLocallyDenied -> BatchResult.Denied
             allReused -> BatchResult.RepeatedSuccess
             allBlocked && failureGuard.shouldStop -> BatchResult.RepeatedFailure
             else -> BatchResult.Continue

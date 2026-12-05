@@ -238,6 +238,7 @@
   <string name="chat_message_tool_delete_memory">删除了记忆</string>
   <string name="chat_message_tool_denied">已拒绝</string>
   <string name="chat_repeated_tool_denial">操作已拒绝，已停止本轮对此操作的重复请求。</string>
+  <string name="chat_tool_denial_completed">操作已拒绝。</string>
   <string name="chat_message_tool_deny">拒绝</string>
   <string name="chat_message_tool_deny_dialog_hint">原因（可选）</string>
   <string name="chat_message_tool_deny_dialog_title">拒绝工具执行</string>

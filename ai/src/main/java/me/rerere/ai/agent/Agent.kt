@@ -82,6 +82,9 @@ interface AgentHooks {
     fun repeatedToolSuccessMessage(): String =
         "The requested operation was already submitted. Repeated execution stopped."
 
+    /** Complete a local denial-only batch without another model request. */
+    fun toolDeniedMessage(): String = "Operation denied."
+
     /** Client-authored completion when a batch only repeats explicitly denied operations. */
     fun repeatedToolDenialMessage(): String =
         "Operation denied. Repeated requests for this operation have been stopped for this turn."

@@ -394,28 +394,72 @@ class AgentLoopTest {
     }
 
     @Test
-    fun `denied calendar create cannot be requested again with changed arguments`() = runTest {
+    fun `single denied tool completes the turn without another model request`() = runTest {
         var executions = 0
         val calendar = tool("calendar", needsApproval = true) { executions++; ok() }
         val user = UIMessage.user("open calendar")
-        val waiting = assistant(UIMessagePart.Tool(
-            "first", "calendar", """{"action":"create","title":"one"}""",
-            approvalState = ToolApprovalState.Denied("no"),
-        ))
-        provider.stream {
-            toolCall("repeat", "calendar", """{"action":"create","title":"two"}""")
-            finish()
+        provider.stream { toolCall("first", "calendar", """{"action":"create"}"""); finish() }
+        val waiting = runToEnd(request(messages = listOf(user), tools = listOf(calendar))).finished()
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("first")), waiting.reason)
+        val denied = waiting.message.withApproval("first", ToolApprovalState.Denied("no"))
+        val resumeHooks = object : AgentHooks by hooks {
+            override suspend fun shouldPause(message: UIMessage): Boolean = error("no compression before denial completion")
         }
-        val finished = runToEnd(request(messages = listOf(user, waiting), tools = listOf(calendar))).finished()
+        val finished = runToEnd(request(messages = listOf(user, denied), tools = listOf(calendar)), resumeHooks).finished()
         assertEquals(0, executions)
         assertEquals(1, provider.requests.size)
         assertEquals(AgentFinishReason.Completed, finished.reason)
-        val repeated = finished.message.tool("repeat")
-        assertTrue(repeated.approvalState is ToolApprovalState.Denied)
-        assertTrue(repeated.isExecuted)
-        assertTrue(repeated.outputText().contains("client_denial_blocked"))
-        assertNull(repeated.startedAt)
-        assertTrue(provider.requests.single().messages.last().tool("first").outputText().contains("Do not retry"))
+        assertEquals(waiting.message.id, finished.message.id)
+        val call = finished.message.tool("first")
+        assertTrue(call.isExecuted)
+        assertTrue(call.approvalState is ToolApprovalState.Denied)
+        assertTrue(call.outputText().contains("no"))
+        assertNull(call.startedAt)
+        assertEquals(listOf("Operation denied."), finished.message.texts())
+    }
+
+    @Test
+    fun `all denied local batch completes without another model request`() = runTest {
+        val calls = assistant(
+            UIMessagePart.Tool("one", "write", "{}", approvalState = ToolApprovalState.Denied()),
+            UIMessagePart.Tool("two", "delete", "{}", approvalState = ToolApprovalState.Denied()),
+        )
+        val finished = runToEnd(request(messages = listOf(UIMessage.user("change"), calls))).finished()
+        assertTrue(provider.requests.isEmpty())
+        assertEquals(AgentFinishReason.Completed, finished.reason)
+        assertTrue(finished.message.getTools().all { it.isExecuted && it.startedAt == null })
+        assertEquals(listOf("Operation denied."), finished.message.texts())
+    }
+
+    @Test
+    fun `remote MCP denial still reaches the original server`() = runTest {
+        val metadata = buildJsonObject {
+            put("remote_mcp_approval", buildJsonObject {
+                put("type", "mcp_approval_request")
+                put("id", "mcpr_denied")
+                put("server_label", "github")
+                put("name", "create_branch")
+                put("arguments", "{}")
+            })
+            put("remote_mcp_binding", "binding")
+        }
+        val user = UIMessage.user("write")
+        val req = request(messages = listOf(user)).copy(providerSetting = ProviderSetting.OpenAI(useResponseApi = true))
+        provider.stream {
+            emit(StreamChunk.ToolCallStart("mcpr_denied", "MCP: github / create_branch", metadata))
+            emit(StreamChunk.ToolCallDelta("mcpr_denied", inputDelta = "{}"))
+            emit(StreamChunk.ToolCallEnd("mcpr_denied"))
+            finish()
+        }
+        val waiting = runToEnd(req).finished()
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("mcpr_denied")), waiting.reason)
+        provider.stream { text("server acknowledged denial"); finish() }
+        val denied = waiting.message.withApproval("mcpr_denied", ToolApprovalState.Denied())
+        val finished = runToEnd(req.copy(messages = listOf(user, denied))).finished()
+        assertEquals(2, provider.requests.size)
+        assertTrue(provider.requests.last().messages.last().tool("mcpr_denied").isExecuted)
+        assertNull(finished.message.tool("mcpr_denied").startedAt)
+        assertEquals(listOf("server acknowledged denial"), finished.message.texts())
     }
 
     @Test
@@ -425,10 +469,13 @@ class AgentLoopTest {
             needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content == "create" },
             execute = { args -> executed += args.jsonObject["action"]!!.jsonPrimitive.content; ok() })
         val app = tool("app_control") { executed += "open"; ok() }
-        val denied = assistant(UIMessagePart.Tool(
-            "first", "calendar", """{"action":"create","title":"one"}""",
-            approvalState = ToolApprovalState.Denied(),
-        ))
+        val denied = assistant(
+            UIMessagePart.Tool(
+                "first", "calendar", """{"action":"create","title":"one"}""",
+                approvalState = ToolApprovalState.Denied(),
+            ),
+            UIMessagePart.Tool("approved", "calendar", """{"action":"query"}""", approvalState = ToolApprovalState.Approved),
+        )
         provider.stream {
             toolCall("repeat", "calendar", """{"action":"create","title":"two"}""")
             toolCall("query", "calendar", """{"action":"query"}""")
@@ -438,7 +485,8 @@ class AgentLoopTest {
         provider.stream { text("done"); finish() }
         val finished = runToEnd(request(messages = listOf(UIMessage.user("open calendar"), denied),
             tools = listOf(calendar, app))).finished()
-        assertEquals(listOf("query", "open"), executed)
+        assertEquals(listOf("query", "query", "open"), executed)
+        assertEquals(2, provider.requests.size)
         assertEquals(AgentFinishReason.Completed, finished.reason)
         assertTrue(finished.message.tool("repeat").outputText().contains("client_denial_blocked"))
         assertEquals("done", finished.message.texts().last())

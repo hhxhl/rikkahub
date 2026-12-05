@@ -238,6 +238,7 @@
   <string name="chat_message_tool_delete_memory">Deleted memory</string>
   <string name="chat_message_tool_denied">Denied</string>
   <string name="chat_repeated_tool_denial">Operation denied. Repeated requests for this operation have been stopped for this turn.</string>
+  <string name="chat_tool_denial_completed">Operation denied.</string>
   <string name="chat_message_tool_deny">Deny</string>
   <string name="chat_message_tool_deny_dialog_hint">Reason (optional)</string>
   <string name="chat_message_tool_deny_dialog_title">Deny Tool Execution</string>
