@@ -49,6 +49,7 @@ import me.rerere.hugeicons.stroke.Repeat
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.findModelById
+import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.ui.context.LocalSettings
 import me.rerere.rikkahub.utils.formatNumber
 import me.rerere.rikkahub.utils.toFixed
@@ -66,6 +67,7 @@ fun ChatMessageNerdLine(
     message: UIMessage,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f),
+    assistant: Assistant? = null,
 ) {
     val settings = LocalSettings.current
     val usage = message.usage
@@ -89,9 +91,10 @@ fun ChatMessageNerdLine(
                     stats = stats,
                     contextLength = message.contextCapacityTokens ?: contextLength,
                     localStatus = message.takeIf { it.contextCapacityTokens != null },
-                    compressionThreshold = contextLength?.takeIf { settings.enableAutoCompress }
-                        ?.let { kotlin.math.ceil(it * settings.autoCompressThreshold.toDouble()).toInt() },
-                    autoCompressEnabled = settings.enableAutoCompress,
+                    compressionThreshold = assistant?.takeIf { it.enableAutoCompress }?.let { policy ->
+                        contextLength?.let { kotlin.math.ceil(it * policy.autoCompressThreshold.toDouble()).toInt() }
+                    },
+                    autoCompressEnabled = assistant?.enableAutoCompress,
                 )
             }
         },
@@ -143,7 +146,7 @@ private fun UsageDetails(
     contextLength: Int?,
     localStatus: UIMessage?,
     compressionThreshold: Int?,
-    autoCompressEnabled: Boolean,
+    autoCompressEnabled: Boolean?,
 ) {
     Column(
         verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -158,7 +161,7 @@ private fun UsageDetails(
         )
         if (localStatus != null) {
             val threshold = when {
-                !autoCompressEnabled -> stringResource(R.string.chat_message_local_disabled)
+                autoCompressEnabled == false -> stringResource(R.string.chat_message_local_disabled)
                 compressionThreshold != null -> compressionThreshold.exact()
                 else -> stringResource(R.string.chat_message_local_unknown)
             }
