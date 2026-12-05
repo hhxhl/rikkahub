@@ -111,20 +111,32 @@ fun SettingProviderPage(vm: SettingVM = koinViewModel()) {
     var deleteTarget by remember { mutableStateOf<ProviderSetting?>(null) }
     val lazyListState = rememberLazyListState()
     val reorderableState = rememberReorderableLazyListState(lazyListState) { from, to ->
-        val newProviders = settings.providers.toMutableList().apply {
-            add(to.index, removeAt(from.index))
+        // Display indices differ from persisted indices after grouping. Resolve
+        // the stable item keys against the latest settings, not the UI indices.
+        vm.updateSettings { latest ->
+            val providers = latest.providers
+            val fromIndex = providers.indexOfFirst { it.id == from.key }
+            val toIndex = providers.indexOfFirst { it.id == to.key }
+            if (fromIndex < 0 || toIndex < 0 || fromIndex == toIndex ||
+                providers[fromIndex].enabled != providers[toIndex].enabled
+            ) return@updateSettings latest
+
+            // Only reorder within the same enabled/disabled group. Preserve
+            // the other group's persisted positions as well as its order.
+            val enabled = providers[fromIndex].enabled
+            val indices = providers.indices.filter { providers[it].enabled == enabled }
+            val group = indices.map { providers[it] }.toMutableList()
+            group.add(indices.indexOf(toIndex), group.removeAt(indices.indexOf(fromIndex)))
+            val newProviders = providers.toMutableList()
+            indices.forEachIndexed { index, position -> newProviders[position] = group[index] }
+            latest.copy(providers = newProviders)
         }
-        vm.updateSettings { it.copy(providers = newProviders) }
     }
 
     val filteredProviders = remember(settings.providers, searchQuery) {
-        if (searchQuery.isBlank()) {
-            settings.providers
-        } else {
-            settings.providers.filter { provider ->
-                provider.name.contains(searchQuery, ignoreCase = true)
-            }
-        }
+        settings.providers.filter { provider ->
+            searchQuery.isBlank() || provider.name.contains(searchQuery, ignoreCase = true)
+        }.sortedByDescending { it.enabled }
     }
 
     // 设置是异步写入的，等新提供商真正出现在列表里再滚过去；新建时会跳详情页，所以要能跨页面保存
