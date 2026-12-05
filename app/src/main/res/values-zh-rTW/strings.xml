@@ -622,8 +622,6 @@
   <string name="setting_display_page_code_block_auto_wrap_title">程式碼區塊自動換行</string>
   <string name="setting_display_page_create_new_conversation_on_start_desc">當應用程式啟動時，自動建立一個新的對話</string>
   <string name="setting_display_page_create_new_conversation_on_start_title">啟動時新建對話</string>
-  <string name="setting_display_page_enable_auto_scroll_desc">AI 正在產生內容時，自動捲動至底部</string>
-  <string name="setting_display_page_enable_auto_scroll_title">自動滾動</string>
   <string name="setting_display_page_enable_blur_effect_desc">在聊天輸入列啟用模糊效果</string>
   <string name="setting_display_page_enable_blur_effect_title">啟用模糊效果</string>
   <string name="setting_display_page_enable_latex_rendering_desc">使用 LaTeX 語法呈現數學表達式與公式</string>
@@ -1910,8 +1908,6 @@
   <string name="quick_start_page_deepseek_api_desc">您的網站帳號與 API 是分開計費的：請在 DeepSeek 平台建立 API 金鑰並儲值，將其填入內建的 DeepSeek 供應商並新增模型，然後在「一般」分頁中設為預設模型。</string>
   <string name="quick_start_page_deepseek_get_key">取得 API 金鑰</string>
   <string name="quick_start_page_deepseek_configure">設定 DeepSeek</string>
-  <string name="quick_start_card_title">尚無可用模型</string>
-  <string name="quick_start_card_desc">RikkaHub 需要模型供應商才能進行對話。請依照快速入門設定供應商與預設模型，或從 DeepSeek 移轉您的聊天記錄。</string>
   <string name="setting_page_quick_start">快速入門</string>
   <string name="setting_page_quick_start_desc">逐步設定供應商與模型，或從 DeepSeek 移轉</string>
   <string name="quick_start_page_deepseek_title">從 DeepSeek 遷移</string>
@@ -1970,4 +1966,11 @@
   <string name="tool_bluetooth_permission_desc">查詢藍牙狀態</string>
   <string name="tool_dnd_permission">授權勿擾模式</string>
   <string name="chat_repeated_app_launch">應用程式啟動請求已提交，已停止重複啟動。</string>
+  <string name="setting_page_preferences_notification_battery_optimization">忽略電池最佳化</string>
+  <string name="setting_page_preferences_notification_battery_optimization_on">已允許。背景生成較不容易被系統停止</string>
+  <string name="setting_page_preferences_notification_battery_optimization_off">未允許。系統可能會為了節省電量而停止背景生成</string>
+  <string name="setting_display_page_chat_scroll_mode_title">傳送後</string>
+  <string name="setting_display_page_chat_scroll_mode_desc">讓您的訊息保持在頂端，或隨回覆一起捲動</string>
+  <string name="setting_display_page_chat_scroll_mode_pin">釘選我的訊息</string>
+  <string name="setting_display_page_chat_scroll_mode_follow">跟隨回覆</string>
 </resources>
