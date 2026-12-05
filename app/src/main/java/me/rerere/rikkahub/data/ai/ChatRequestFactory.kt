@@ -258,6 +258,7 @@ class ChatRequestFactory(
 
             override fun repeatedToolSuccessMessage() = context.getString(R.string.chat_repeated_app_launch)
             override fun repeatedToolFailureMessage() = context.getString(R.string.chat_repeated_tool_failure)
+            override fun repeatedToolDenialMessage() = context.getString(R.string.chat_repeated_tool_denial)
 
             override suspend fun pendingParts() = takePendingParts()
 

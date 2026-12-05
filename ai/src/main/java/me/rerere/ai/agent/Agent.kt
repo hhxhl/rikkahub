@@ -82,6 +82,10 @@ interface AgentHooks {
     fun repeatedToolSuccessMessage(): String =
         "The requested operation was already submitted. Repeated execution stopped."
 
+    /** Client-authored completion when a batch only repeats explicitly denied operations. */
+    fun repeatedToolDenialMessage(): String =
+        "Operation denied. Repeated requests for this operation have been stopped for this turn."
+
     /** Client-authored message when identical failed tool calls keep recurring. */
     fun repeatedToolFailureMessage(): String =
         "Stopped repeated failed tool calls. Please check the arguments or provide more information."

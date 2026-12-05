@@ -394,6 +394,101 @@ class AgentLoopTest {
     }
 
     @Test
+    fun `denied calendar create cannot be requested again with changed arguments`() = runTest {
+        var executions = 0
+        val calendar = tool("calendar", needsApproval = true) { executions++; ok() }
+        val user = UIMessage.user("open calendar")
+        val waiting = assistant(UIMessagePart.Tool(
+            "first", "calendar", """{"action":"create","title":"one"}""",
+            approvalState = ToolApprovalState.Denied("no"),
+        ))
+        provider.stream {
+            toolCall("repeat", "calendar", """{"action":"create","title":"two"}""")
+            finish()
+        }
+        val finished = runToEnd(request(messages = listOf(user, waiting), tools = listOf(calendar))).finished()
+        assertEquals(0, executions)
+        assertEquals(1, provider.requests.size)
+        assertEquals(AgentFinishReason.Completed, finished.reason)
+        val repeated = finished.message.tool("repeat")
+        assertTrue(repeated.approvalState is ToolApprovalState.Denied)
+        assertTrue(repeated.isExecuted)
+        assertTrue(repeated.outputText().contains("client_denial_blocked"))
+        assertNull(repeated.startedAt)
+        assertTrue(provider.requests.single().messages.last().tool("first").outputText().contains("Do not retry"))
+    }
+
+    @Test
+    fun `denial does not block another action or another tool in the same batch`() = runTest {
+        val executed = mutableListOf<String>()
+        val calendar = Tool("calendar", "calendar",
+            needsApproval = { it.jsonObject["action"]?.jsonPrimitive?.content == "create" },
+            execute = { args -> executed += args.jsonObject["action"]!!.jsonPrimitive.content; ok() })
+        val app = tool("app_control") { executed += "open"; ok() }
+        val denied = assistant(UIMessagePart.Tool(
+            "first", "calendar", """{"action":"create","title":"one"}""",
+            approvalState = ToolApprovalState.Denied(),
+        ))
+        provider.stream {
+            toolCall("repeat", "calendar", """{"action":"create","title":"two"}""")
+            toolCall("query", "calendar", """{"action":"query"}""")
+            toolCall("open", "app_control")
+            finish()
+        }
+        provider.stream { text("done"); finish() }
+        val finished = runToEnd(request(messages = listOf(UIMessage.user("open calendar"), denied),
+            tools = listOf(calendar, app))).finished()
+        assertEquals(listOf("query", "open"), executed)
+        assertEquals(AgentFinishReason.Completed, finished.reason)
+        assertTrue(finished.message.tool("repeat").outputText().contains("client_denial_blocked"))
+        assertEquals("done", finished.message.texts().last())
+    }
+
+    @Test
+    fun `denial is restored after a resumed run but reset by a new user message`() = runTest {
+        val calendar = tool("calendar", needsApproval = true)
+        val user = UIMessage.user("create")
+        val denied = assistant(UIMessagePart.Tool(
+            "old", "calendar", """{"action":"create"}""",
+            output = listOf(UIMessagePart.Text("denied")),
+            approvalState = ToolApprovalState.Denied(),
+        ))
+        val retry = assistant(UIMessagePart.Tool("retry", "calendar", """{"action":"create","title":"new"}"""))
+        val resumed = runToEnd(request(messages = listOf(user, denied, retry), tools = listOf(calendar))).finished()
+        assertEquals(AgentFinishReason.Completed, resumed.reason)
+        assertTrue(resumed.message.tool("retry").outputText().contains("client_denial_blocked"))
+        assertTrue(provider.requests.isEmpty())
+
+        provider.stream { toolCall("new", "calendar", """{"action":"create"}"""); finish() }
+        val fresh = runToEnd(request(messages = listOf(user, denied, UIMessage.user("create now")),
+            tools = listOf(calendar))).finished()
+        assertEquals(AgentFinishReason.AwaitingApproval(setOf("new")), fresh.reason)
+        assertEquals(ToolApprovalState.Pending, fresh.message.tool("new").approvalState)
+    }
+
+    @Test
+    fun `blocked malformed repeat cannot widen a denial after resume`() = runTest {
+        val guard = DeniedToolCallGuard()
+        val denied = UIMessagePart.Tool(
+            "first", "calendar", """{"action":"create"}""",
+            approvalState = ToolApprovalState.Denied(),
+        )
+        val malformed = UIMessagePart.Tool("repeat", "calendar", "{}")
+        guard.record(denied)
+        assertTrue(guard.blocks(malformed))
+        val blocked = malformed.copy(
+            approvalState = ToolApprovalState.Denied("blocked"),
+            output = guard.blockedOutput(),
+        )
+        val restored = DeniedToolCallGuard()
+        restored.record(denied)
+        restored.record(blocked)
+        assertFalse(restored.blocks(UIMessagePart.Tool("read", "calendar", """{"action":"query"}""")))
+        assertTrue(restored.blocks(UIMessagePart.Tool("create", "calendar", """{"action":"create"}""")))
+        assertFalse(restored.blocks(denied.copy(approvalState = ToolApprovalState.Approved)))
+    }
+
+    @Test
     fun `stopping during tool execution keeps results of tools that already ran`() = runTest {
         val secondStarted = CompletableDeferred<Unit>()
         val tools = listOf(

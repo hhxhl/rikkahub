@@ -38,8 +38,9 @@ internal class AgentLoop(
     // 本轮的助手消息；新的一轮在第一次请求模型时才创建
     private var message: UIMessage?
     private val failureGuard = FailedToolCallGuard()
+    private val denialGuard = DeniedToolCallGuard()
     private val completedCalls = mutableListOf<UIMessagePart.Tool>()
-    private enum class BatchResult { Continue, RepeatedFailure, RepeatedSuccess }
+    private enum class BatchResult { Continue, RepeatedFailure, RepeatedSuccess, RepeatedDenial }
 
     init {
         val last = request.messages.lastOrNull()
@@ -52,11 +53,13 @@ internal class AgentLoop(
         }
         // Reconstruct this real user turn only, including saved steps before a compression checkpoint.
         val lastUser = request.messages.indexOfLast { it.role == MessageRole.USER && !it.isContextCheckpoint && !it.isSynthetic }
-        request.messages.drop(lastUser + 1).filter { it.role == MessageRole.ASSISTANT }
-            .flatMap { it.getTools() }.filter { it.isExecuted }.forEach {
-                completedCalls += it
-                failureGuard.record(it, it.output)
-            }
+        val turnCalls = request.messages.drop(lastUser + 1).filter { it.role == MessageRole.ASSISTANT }
+            .flatMap { it.getTools() }
+        turnCalls.forEach(denialGuard::record)
+        turnCalls.filter { it.isExecuted }.forEach {
+            completedCalls += it
+            failureGuard.record(it, it.output)
+        }
     }
 
     suspend fun run() {
@@ -76,6 +79,11 @@ internal class AgentLoop(
                     BatchResult.RepeatedSuccess -> {
                         val final = checkNotNull(message)
                         update(final.copy(parts = final.parts + UIMessagePart.Text(hooks.repeatedToolSuccessMessage()), finishedAt = now()))
+                        return finish(AgentFinishReason.Completed)
+                    }
+                    BatchResult.RepeatedDenial -> {
+                        val final = checkNotNull(message)
+                        update(final.copy(parts = final.parts + UIMessagePart.Text(hooks.repeatedToolDenialMessage()), finishedAt = now()))
                         return finish(AgentFinishReason.Completed)
                     }
                     BatchResult.Continue -> Unit
@@ -100,6 +108,7 @@ internal class AgentLoop(
             parts = current.parts.map { part ->
                 if (part is UIMessagePart.Tool && !part.isExecuted &&
                     part.approvalState == ToolApprovalState.Auto &&
+                    !denialGuard.blocks(part) &&
                     failureGuard.blockedOutput(part) == null &&
                     (part.remoteMcpApprovalRequest != null || findTool(part.toolName)?.needsApproval?.invoke(part.inputAsJson()) == true)
                 ) {
@@ -212,8 +221,11 @@ internal class AgentLoop(
         val tools = checkNotNull(message).getTools().filter { !it.isExecuted }
         var allBlocked = tools.isNotEmpty()
         var allReused = tools.isNotEmpty()
+        var allDeniedBlocked = tools.isNotEmpty()
         for (tool in tools) {
-            val blocked = failureGuard.blockedOutput(tool)
+            val deniedRepeat = denialGuard.blocks(tool)
+            if (!deniedRepeat) allDeniedBlocked = false
+            val blocked = if (deniedRepeat) denialGuard.blockedOutput() else failureGuard.blockedOutput(tool)
             if (blocked == null) allBlocked = false
             val reused = if (blocked == null) reuseSuccessfulResult(tool) else null
             if (reused == null) allReused = false
@@ -222,15 +234,19 @@ internal class AgentLoop(
                 (tool.approvalState == ToolApprovalState.Auto || tool.approvalState == ToolApprovalState.Approved)
             if (runs) updateTool(tool.toolCallId) { it.copy(startedAt = Clock.System.now(), finishedAt = null) }
             val output = blocked ?: reused ?: execute(tool)
-            failureGuard.record(tool, output)
-            completedCalls += tool.copy(output = output)
+            val state = if (deniedRepeat) ToolApprovalState.Denied(hooks.repeatedToolDenialMessage()) else tool.approvalState
+            val completed = tool.copy(output = output, approvalState = state)
+            denialGuard.record(completed)
+            failureGuard.record(completed, output)
+            completedCalls += completed
             updateTool(tool.toolCallId) {
-                it.copy(output = output, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
+                it.copy(output = output, approvalState = state, finishedAt = if (runs) Clock.System.now() else it.finishedAt)
             }
         }
         // Finish every distinct call in the batch before stopping. No global success
         // deduplication for other tools (repeated reads can be legitimate).
         return when {
+            allDeniedBlocked -> BatchResult.RepeatedDenial
             allReused -> BatchResult.RepeatedSuccess
             allBlocked && failureGuard.shouldStop -> BatchResult.RepeatedFailure
             else -> BatchResult.Continue
@@ -277,7 +293,8 @@ internal class AgentLoop(
         }
         return when (val state = tool.approvalState) {
             is ToolApprovalState.Denied -> errorOutput(
-                "Tool execution denied by user. Reason: ${state.reason.ifBlank { "No reason provided" }}"
+                "Tool execution denied by user. Reason: ${state.reason.ifBlank { "No reason provided" }}. " +
+                    "Do not retry this operation in this user turn. Use a different appropriate tool or reply."
             )
 
             is ToolApprovalState.Answered -> listOf(UIMessagePart.Text(state.answer))
