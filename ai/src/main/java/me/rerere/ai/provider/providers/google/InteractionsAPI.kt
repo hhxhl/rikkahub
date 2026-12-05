@@ -323,30 +323,29 @@ internal class InteractionsAPI(
         val useFunctionTools =
             params.tools.isNotEmpty() && params.model.abilities.contains(ModelAbility.TOOL)
         val builtInTools = buildList {
-            params.model.tools.forEach { builtInTool ->
-                when (builtInTool) {
+            params.model.effectiveBuiltInTools().forEach { tool ->
+                when (tool) {
                     BuiltInTools.Search -> add(buildJsonObject { put("type", "google_search") })
                     BuiltInTools.UrlContext -> add(buildJsonObject { put("type", "url_context") })
-                    else -> Unit
+                    BuiltInTools.CodeExecution -> add(buildJsonObject { put("type", "code_execution") })
+                    BuiltInTools.GoogleMaps -> {
+                        // Do not read or forward device coordinates.
+                        add(buildJsonObject { put("type", "google_maps") })
+                    }
+                    is BuiltInTools.FileSearch -> if (!vertexAI && tool.stores.isNotBlank()) {
+                        val stores = tool.resourceNames()
+                        require(stores.isNotEmpty() && stores.all { it.matches(Regex("fileSearchStores/[A-Za-z0-9_-]+")) }) {
+                            "File Search requires valid fileSearchStores/<id> resource names."
+                        }
+                        add(buildJsonObject {
+                            put("type", "file_search")
+                            putJsonArray("file_search_store_names") {
+                                stores.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) }
+                            }
+                        })
+                    }
+                    BuiltInTools.ImageGeneration -> Unit
                 }
-            }
-            if (params.model.googleCodeExecution) {
-                add(buildJsonObject { put("type", "code_execution") })
-            }
-            if (params.model.googleMaps) {
-                // Location is optional. Do not read or forward device coordinates.
-                add(buildJsonObject { put("type", "google_maps") })
-            }
-            if (!vertexAI && params.model.googleFileSearchStores.isNotBlank()) {
-                val stores = params.model.googleFileSearchStores
-                    .split(Regex("[,\\s]+")).filter { it.isNotBlank() }.distinct()
-                require(stores.isNotEmpty() && stores.all { it.matches(Regex("fileSearchStores/[A-Za-z0-9_-]+")) }) {
-                    "File Search requires valid fileSearchStores/<id> resource names."
-                }
-                add(buildJsonObject {
-                    put("type", "file_search")
-                    putJsonArray("file_search_store_names") { stores.forEach { add(kotlinx.serialization.json.JsonPrimitive(it)) } }
-                })
             }
         }
         val remoteTools = params.remoteMcpTools

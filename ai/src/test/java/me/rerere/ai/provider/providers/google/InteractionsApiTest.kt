@@ -162,8 +162,8 @@ class InteractionsApiTest {
     @Test
     fun `google built in tools are opt in and share one array with local functions`() {
         val model = Model(modelId = "gemini-test", abilities = listOf(ModelAbility.TOOL),
-            tools = setOf(BuiltInTools.Search), googleCodeExecution = true, googleMaps = true,
-            googleFileSearchStores = "fileSearchStores/first, fileSearchStores/second fileSearchStores/first")
+            tools = setOf(BuiltInTools.Search, BuiltInTools.CodeExecution, BuiltInTools.GoogleMaps,
+                BuiltInTools.FileSearch("fileSearchStores/first, fileSearchStores/second fileSearchStores/first")))
         val params = TextGenerationParams(model = model, tools = listOf(testTool()))
         val body = api.buildRequestBody(listOf(UIMessage.user("hi")), params, stream = true)
         val tools = body["tools"]!!.jsonArray.map { it.jsonObject }
@@ -177,8 +177,30 @@ class InteractionsApiTest {
         assertFalse(vertex["tools"]!!.jsonArray.any { it.jsonObject["type"]!!.jsonPrimitive.content == "file_search" })
         assertThrows(IllegalArgumentException::class.java) {
             api.buildRequestBody(listOf(UIMessage.user("hi")), params.copy(model = model.copy(
-                googleFileSearchStores = "https://example.com")), stream = false)
+                tools = setOf(BuiltInTools.FileSearch("https://example.com")))), stream = false)
         }
+    }
+
+    @Test
+    fun `legacy google tool fields migrate without losing existing tools`() {
+        val legacy = Model(modelId = "gemini-test", tools = setOf(BuiltInTools.Search),
+            googleCodeExecution = true, googleMaps = true, googleFileSearchStores = "fileSearchStores/first")
+        val migrated = legacy.normalizeBuiltInTools()
+        assertEquals(setOf(BuiltInTools.Search, BuiltInTools.CodeExecution, BuiltInTools.GoogleMaps,
+            BuiltInTools.FileSearch("fileSearchStores/first")), migrated.tools)
+        assertFalse(migrated.googleCodeExecution)
+        assertFalse(migrated.googleMaps)
+        assertEquals("", migrated.googleFileSearchStores)
+        assertEquals(migrated, migrated.normalizeBuiltInTools())
+        val disabled = migrated.withBuiltInTools(migrated.tools - BuiltInTools.CodeExecution)
+        assertFalse(BuiltInTools.CodeExecution in disabled.effectiveBuiltInTools())
+        val messages = listOf(UIMessage.user("hi"))
+        assertEquals(
+            api.buildRequestBody(messages, TextGenerationParams(model = legacy), stream = false),
+            api.buildRequestBody(messages, TextGenerationParams(model = migrated), stream = false),
+        )
+        val restored = json.decodeFromString(Model.serializer(), json.encodeToString(Model.serializer(), migrated))
+        assertEquals(migrated.tools, restored.tools)
     }
 
     @Test

@@ -370,7 +370,10 @@ class ResponseAPI(
             // 否则后写入的会覆盖前者
             val useFunctionTools =
                 params.model.abilities.contains(ModelAbility.TOOL) && params.tools.isNotEmpty()
-            if (useFunctionTools || params.model.tools.isNotEmpty()) {
+            val supportedBuiltInTools = params.model.tools.filter {
+                it == BuiltInTools.Search || it == BuiltInTools.ImageGeneration
+            }
+            if (useFunctionTools || supportedBuiltInTools.isNotEmpty()) {
                 putJsonArray("tools") {
                     if (useFunctionTools) {
                         params.tools.forEach { tool ->
@@ -391,7 +394,7 @@ class ResponseAPI(
                         }
                     }
                     // built-in tools
-                    params.model.tools.forEach { builtInTool ->
+                    supportedBuiltInTools.forEach { builtInTool ->
                         when (builtInTool) {
                             BuiltInTools.Search -> {
                                 add(buildJsonObject {
@@ -399,7 +402,10 @@ class ResponseAPI(
                                 })
                             }
 
-                            BuiltInTools.UrlContext -> {} // not supported
+                            BuiltInTools.UrlContext,
+                            BuiltInTools.CodeExecution,
+                            BuiltInTools.GoogleMaps,
+                            is BuiltInTools.FileSearch -> Unit // not wired for Responses yet
 
                             BuiltInTools.ImageGeneration -> {
                                 add(buildJsonObject {

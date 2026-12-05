@@ -62,7 +62,8 @@ internal fun Settings.withoutInvalidReferences(): Settings {
             ?: settings.assistants.firstOrNull()?.id
             ?: settings.assistantId,
         providers = settings.providers.distinctBy { it.id }.map { provider ->
-            provider.copyProvider(models = provider.models.distinctBy { model -> model.id })
+            provider.copyProvider(models = provider.models.distinctBy { model -> model.id }
+                .map { model -> model.normalizeBuiltInTools() })
         },
         assistants = settings.assistants.distinctBy { it.id }.map { assistant ->
             assistant.copy(

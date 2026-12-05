@@ -1449,8 +1449,10 @@ private fun BuiltInToolsSettings(
     provider: ProviderSetting?,
     onModelChange: (Model) -> Unit,
 ) {
-    val tools = model.tools
-    val onUpdateTools: (Set<BuiltInTools>) -> Unit = { onModelChange(model.copy(tools = it)) }
+    val tools = model.effectiveBuiltInTools()
+    val onUpdateTools: (Set<BuiltInTools>) -> Unit = { onModelChange(model.withBuiltInTools(it)) }
+    val googleInteractions = provider is ProviderSetting.Google && provider.useInteractionsApi &&
+        (!provider.vertexAI || (provider.useServiceAccount && provider.location in setOf("global", "us", "eu")))
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -1469,20 +1471,30 @@ private fun BuiltInToolsSettings(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        val availableTools = listOf(
-            BuiltInTools.Search to Pair(
+        val availableTools = buildList<Pair<BuiltInTools, Pair<String, String>>> {
+            add(BuiltInTools.Search to Pair(
                 stringResource(R.string.setting_page_built_in_tools_search),
                 stringResource(R.string.setting_page_built_in_tools_search_desc)
-            ),
-            BuiltInTools.UrlContext to Pair(
+            ))
+            add(BuiltInTools.UrlContext to Pair(
                 stringResource(R.string.setting_page_built_in_tools_url_context),
                 stringResource(R.string.setting_page_built_in_tools_url_context_desc)
-            ),
-            BuiltInTools.ImageGeneration to Pair(
+            ))
+            add(BuiltInTools.ImageGeneration to Pair(
                 stringResource(R.string.setting_page_built_in_tools_image_generation),
                 stringResource(R.string.setting_page_built_in_tools_image_generation_desc)
-            )
-        )
+            ))
+            if (googleInteractions) {
+                add(BuiltInTools.CodeExecution to Pair(
+                    stringResource(R.string.setting_google_code_execution),
+                    stringResource(R.string.setting_google_code_execution_desc),
+                ))
+                add(BuiltInTools.GoogleMaps to Pair(
+                    stringResource(R.string.setting_google_maps),
+                    stringResource(R.string.setting_google_maps_desc),
+                ))
+            }
+        }
 
         // 弹窗底色和 CardGroup 默认的底色太接近，换一个深一档的
         val itemColors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
@@ -1502,42 +1514,22 @@ private fun BuiltInToolsSettings(
                 )
             }
         }
-        if (provider is ProviderSetting.Google && provider.useInteractionsApi &&
-            (!provider.vertexAI || (provider.useServiceAccount && provider.location in setOf("global", "us", "eu")))
-        ) {
-            CardGroup {
-                item(
-                    onClick = { onModelChange(model.copy(googleCodeExecution = !model.googleCodeExecution)) },
-                    colors = itemColors,
-                    headlineContent = { Text(stringResource(R.string.setting_google_code_execution)) },
-                    supportingContent = { Text(stringResource(R.string.setting_google_code_execution_desc)) },
-                    trailingContent = { Switch(checked = model.googleCodeExecution, onCheckedChange = {
-                        onModelChange(model.copy(googleCodeExecution = it))
-                    }) },
-                )
-                item(
-                    onClick = { onModelChange(model.copy(googleMaps = !model.googleMaps)) },
-                    colors = itemColors,
-                    headlineContent = { Text(stringResource(R.string.setting_google_maps)) },
-                    supportingContent = { Text(stringResource(R.string.setting_google_maps_desc)) },
-                    trailingContent = { Switch(checked = model.googleMaps, onCheckedChange = {
-                        onModelChange(model.copy(googleMaps = it))
-                    }) },
-                )
-            }
-            if (!provider.vertexAI) {
-                OutlinedTextField(
-                    value = model.googleFileSearchStores,
-                    onValueChange = { onModelChange(model.copy(googleFileSearchStores = it)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = { Text(stringResource(R.string.setting_google_file_search)) },
-                    placeholder = { Text("fileSearchStores/example") },
-                    supportingText = { Text(stringResource(R.string.setting_google_file_search_desc)) },
-                    isError = model.googleFileSearchStores.isNotBlank() &&
-                        model.googleFileSearchStores.split(Regex("[,\\s]+")).filter { it.isNotBlank() }
-                            .let { names -> names.isEmpty() || names.any { !it.matches(Regex("fileSearchStores/[A-Za-z0-9_-]+")) } },
-                )
-            }
+        if (googleInteractions && provider is ProviderSetting.Google && !provider.vertexAI) {
+            val fileSearch = tools.filterIsInstance<BuiltInTools.FileSearch>().firstOrNull()
+            val stores = fileSearch?.stores.orEmpty()
+            OutlinedTextField(
+                value = stores,
+                onValueChange = { value ->
+                    val remaining = tools.filterNot { it is BuiltInTools.FileSearch }.toSet()
+                    onUpdateTools(if (value.isEmpty()) remaining else remaining + BuiltInTools.FileSearch(value))
+                },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(stringResource(R.string.setting_google_file_search)) },
+                placeholder = { Text("fileSearchStores/example") },
+                supportingText = { Text(stringResource(R.string.setting_google_file_search_desc)) },
+                isError = stores.isNotBlank() && fileSearch?.resourceNames().orEmpty()
+                    .let { names -> names.isEmpty() || names.any { !it.matches(Regex("fileSearchStores/[A-Za-z0-9_-]+")) } },
+            )
         }
     }
 }

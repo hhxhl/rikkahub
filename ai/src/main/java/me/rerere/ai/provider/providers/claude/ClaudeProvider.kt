@@ -509,6 +509,9 @@ class ClaudeProvider(private val client: OkHttpClient, context: Context? = null)
                         })
                         BuiltInTools.UrlContext,
                         BuiltInTools.ImageGeneration,
+                        BuiltInTools.CodeExecution,
+                        BuiltInTools.GoogleMaps,
+                        is BuiltInTools.FileSearch,
                         -> Unit
                     }
                 }
