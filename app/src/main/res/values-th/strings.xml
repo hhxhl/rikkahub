@@ -300,7 +300,6 @@
   <string name="chat_page_conversation_system_prompt">พรอมต์ระบบของบทสนทนา</string>
   <string name="chat_page_conversation_system_prompt_clear">ล้าง</string>
   <string name="chat_page_conversation_system_prompt_hint">เขียนทับพรอมต์ระบบของผู้ช่วยสำหรับบทสนทนานี้</string>
-  <string name="donate_page_title">สนับสนุน</string>
   <string name="edit">แก้ไข</string>
   <string name="editing">กำลังแก้ไข</string>
   <string name="emoji_picker_search_placeholder">ค้นหาอีโมจิ...</string>
@@ -326,10 +325,6 @@
   <string name="deep_thinking">การคิดเชิงลึก</string>
   <string name="deep_thinking_seconds">ใช้เวลาคิด %1$.1f วินาที</string>
   <string name="delete">ลบ</string>
-  <string name="donate_page_afdian_desc">สำหรับผู้ใช้ 🇨🇳</string>
-  <string name="donate_page_donation_methods">ช่องทางการบริจาค</string>
-  <string name="donate_page_kofi_desc">สำหรับผู้ใช้ทั่วโลก</string>
-  <string name="donate_page_sponsor_list">รายชื่อผู้สนับสนุน</string>
   <string name="extensions_page_prompts">พรอมต์</string>
   <string name="extensions_page_prompts_desc">จัดการและใช้พรอมต์ที่กำหนดเอง</string>
   <string name="extensions_page_quick_messages_desc">จัดการเทมเพลตข้อความด่วนที่แชร์</string>
@@ -863,8 +858,6 @@
   <string name="setting_page_preferences_network_auto_retry_desc">ลองส่งคำขอไปยังโมเดลซ้ำสูงสุด 3 ครั้งเมื่อเกิดข้อผิดพลาดของเครือข่าย</string>
   <string name="setting_page_documentation">เอกสารประกอบ</string>
   <string name="setting_page_documentation_desc">ดูคำแนะนำการใช้งานแอปและเอกสารช่วยเหลือ</string>
-  <string name="setting_page_donate">สนับสนุน</string>
-  <string name="setting_page_donate_desc">หากคุณชอบ สนับสนุนผลงานของผู้เขียน</string>
   <string name="setting_page_dynamic_color">สีไดนามิก</string>
   <string name="setting_page_dynamic_color_desc">สร้างสีธีมของแอปแบบไดนามิกจากวอลเปเปอร์ของคุณ</string>
   <string name="setting_page_extensions">ส่วนขยาย</string>
@@ -1034,10 +1027,6 @@
   <string name="setting_page_share">แชร์</string>
   <string name="setting_page_share_desc">แชร์แอปนี้ให้เพื่อน</string>
   <string name="setting_page_share_text">RikkaHub - ผู้ช่วย AI บน Android แบบโอเพนซอร์ส\n\nเว็บไซต์: https://rikka-ai.com/</string>
-  <string name="setting_page_sponsor_alert_confirm">บริจาค</string>
-  <string name="setting_page_sponsor_alert_desc">คุณเปิดแอปนี้มากกว่า 100 ครั้งแล้ว! หากคุณชอบใช้งาน โปรดพิจารณาสนับสนุนผู้พัฒนา</string>
-  <string name="setting_page_sponsor_alert_dismiss">ไว้ทีหลัง</string>
-  <string name="setting_page_sponsor_alert_title">สนับสนุนผู้พัฒนา</string>
   <string name="skill_detail_page_new_file">ไฟล์ใหม่</string>
   <string name="skill_detail_page_save">บันทึก</string>
   <string name="skills_page_add_title">เพิ่มทักษะ</string>
