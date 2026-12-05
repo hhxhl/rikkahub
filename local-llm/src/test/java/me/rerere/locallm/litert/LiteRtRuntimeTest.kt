@@ -26,6 +26,14 @@ import org.junit.Test
 class LiteRtRuntimeTest {
 
     @Test
+    fun `idle release waits for the newest activity or reserved request`() {
+        assertEquals(1000L, idleReleaseWaitMs(0L, 60_000L, 60_000L, true))
+        assertEquals(0L, idleReleaseWaitMs(0L, 61_000L, 60_000L, false))
+        assertEquals(55_000L, idleReleaseWaitMs(55_000L, 60_000L, 60_000L, false))
+        assertEquals(0L, idleReleaseWaitMs(55_000L, 115_000L, 60_000L, false))
+    }
+
+    @Test
     fun `GPU IrModel defaults off and is gated by accelerator`() {
         assertFalse(me.rerere.locallm.LiteRtRuntimeSettings().gpuUseIrModel)
         assertFalse(LiteRtRuntime.effectiveGpuIrModel(false, "GPU"))

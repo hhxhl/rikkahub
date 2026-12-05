@@ -337,19 +337,19 @@ class ChatService(
     private val localPrewarmMutex = Mutex()
 
     /** Latest visible chat wins; never cancel an in-progress native initialization. */
-    fun prewarmLocalPrefix(conversationId: Uuid) {
+    fun prewarmLocalPrefix(conversationId: Uuid, isVisible: () -> Boolean = { true }) {
         val version = localPrewarmVersion.incrementAndGet()
         appScope.launch(Dispatchers.IO) {
             try {
                 localPrewarmMutex.withLock {
-                    if (localPrewarmVersion.get() != version) return@withLock
+                    if (localPrewarmVersion.get() != version || !isVisible()) return@withLock
                     withLoadedSession(conversationId) { session ->
                         if (session.getJob() != null || session.state.value.isAwaitingToolApproval) return@withLoadedSession
                         if (getConversationJobs().first().values.any { it != null }) return@withLoadedSession
                         val snapshot = session.state.value
                         val isCurrent = {
                             val latest = session.state.value
-                            localPrewarmVersion.get() == version && session.getJob() == null &&
+                            isVisible() && localPrewarmVersion.get() == version && session.getJob() == null &&
                                 latest.messageNodes == snapshot.messageNodes && latest.config == snapshot.config &&
                                 latest.assistantId == snapshot.assistantId && latest.customSystemPrompt == snapshot.customSystemPrompt &&
                                 latest.workspaceCwd == snapshot.workspaceCwd && latest.modeInjectionIds == snapshot.modeInjectionIds &&

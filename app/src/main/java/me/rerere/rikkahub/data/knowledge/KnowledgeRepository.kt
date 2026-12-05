@@ -61,11 +61,13 @@ class KnowledgeRepository(
         return ModelFile(file.path, "$version:${file.path}:${file.length()}:${file.lastModified()}", gemma, EmbeddingBackend.fromStored(accelerators[model.modelId]))
     }
 
-    fun preloadForChat(scope: AppScope) {
+    fun preloadForChat(scope: AppScope, isCurrent: () -> Boolean = { true }) {
         scope.launch(Dispatchers.IO) {
             try {
+                if (!isCurrent()) return@launch
                 val model = selected() ?: return@launch
-                runtime.preload(model.path, model.backend)
+                if (!isCurrent()) return@launch
+                runtime.preload(model.path, model.backend, isCurrent = isCurrent)
                 if (selected() != model) invalidateSelection()
             } catch (e: CancellationException) {
                 throw e

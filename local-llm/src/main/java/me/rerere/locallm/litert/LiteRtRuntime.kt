@@ -509,8 +509,8 @@ class LiteRtRuntime(
         val instance = loaded ?: return true
         val completion = instance.unacknowledgedStop ?: return true
         if (!completion.isCompleted) return false
-        try { instance.conversation.close() } catch (_: Throwable) {}
-        try { instance.engine.close() } catch (_: Throwable) {}
+        closeIdleResource("quarantined conversation") { instance.conversation.close() }
+        closeIdleResource("quarantined engine") { instance.engine.close() }
         loaded = null
         publishBackendStatus()
         return true
@@ -523,7 +523,7 @@ class LiteRtRuntime(
     }
 
     /** Engine-only prefetch; no Conversation/KV state until a real request arrives. */
-    private var preloaded: PreloadedEngine? = null
+    @Volatile private var preloaded: PreloadedEngine? = null
 
     // Box-style backend selection is per model and explicit: no inferred CPU fallback,
     // process-level backend cache, or persistent native-crash blacklisting.
@@ -569,36 +569,52 @@ class LiteRtRuntime(
         armIdleTeardown()
     }
 
-    /** Cancel any pending teardown and schedule a fresh one at the current delay. Called
-     *  from the streamTurns finally so a new turn always resets the clock. */
+    /** Keep checking until every idle engine is retired. A busy reservation or a
+     *  pending native stop must not consume the only scheduled idle check. */
+    @Synchronized
     private fun armIdleTeardown() {
         idleTeardownJob?.cancel()
         val delay = idleTeardownDelayMs
         if (delay <= 0L || (loaded == null && preloaded == null)) return
         idleTeardownJob = idleScope.launch {
-            kotlinx.coroutines.delay(delay)
-            mutex.withLock {
-                if (!retireQuarantinedLocked()) return@withLock
-                val now = android.os.SystemClock.elapsedRealtime()
-                loaded?.let { current ->
-                    if (current.pendingStreamOwner == null && now - current.lastUseAtMs >= delay) {
-                        try { current.conversation.close() } catch (_: Throwable) {}
-                        try { current.engine.close() } catch (_: Throwable) {}
-                        loaded = null
-                        android.util.Log.i("LiteRtRuntime", "perf: idleRelease=loaded idleMs=${now - current.lastUseAtMs}")
+            var waitMs = delay
+            while (true) {
+                kotlinx.coroutines.delay(waitMs)
+                waitMs = mutex.withLock {
+                    if (!retireQuarantinedLocked()) return@withLock minOf(delay, 1000L)
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    var next = Long.MAX_VALUE
+                    loaded?.let { current ->
+                        val wait = idleReleaseWaitMs(current.lastUseAtMs, now, delay, current.pendingStreamOwner != null)
+                        if (wait == 0L) {
+                            val conversationClosed = closeIdleResource("conversation") { current.conversation.close() }
+                            val engineClosed = closeIdleResource("engine") { current.engine.close() }
+                            loaded = null
+                            val result = if (conversationClosed && engineClosed) "idleRelease" else "idleReleaseFailed"
+                            android.util.Log.i("LiteRtRuntime", "perf: $result=loaded idleMs=${now - current.lastUseAtMs}")
+                        } else next = minOf(next, wait)
                     }
-                }
-                preloaded?.let { staged ->
-                    if (now - staged.lastUseAtMs >= delay) {
-                        try { staged.engine.close() } catch (_: Throwable) {}
-                        preloaded = null
-                        android.util.Log.i("LiteRtRuntime", "perf: idleRelease=preloaded idleMs=${now - staged.lastUseAtMs}")
+                    preloaded?.let { staged ->
+                        val wait = idleReleaseWaitMs(staged.lastUseAtMs, now, delay, false)
+                        if (wait == 0L) {
+                            val closed = closeIdleResource("preloaded engine") { staged.engine.close() }
+                            preloaded = null
+                            val result = if (closed) "idleRelease" else "idleReleaseFailed"
+                            android.util.Log.i("LiteRtRuntime", "perf: $result=preloaded idleMs=${now - staged.lastUseAtMs}")
+                        } else next = minOf(next, wait)
                     }
+                    publishBackendStatus()
+                    next
                 }
-                publishBackendStatus()
+                if (waitMs == Long.MAX_VALUE) break
             }
         }
     }
+
+    private inline fun closeIdleResource(name: String, close: () -> Unit): Boolean =
+        runCatching(close).onFailure {
+            android.util.Log.e("LiteRtRuntime", "Idle release failed for $name", it)
+        }.isSuccess
 
     /**
      * Snapshot of every config bit that requires Engine teardown. The Engine is the
@@ -716,7 +732,9 @@ class LiteRtRuntime(
         visionAccelerator: String = "gpu",
         speculativeDecoding: Boolean = false,
         gpuUseIrModel: Boolean = false,
+        isCurrent: () -> Boolean = { true },
     ): PreloadResult = mutex.withLock {
+        if (!isCurrent()) return@withLock PreloadResult.FAILED
         if (!retireQuarantinedLocked()) return@withLock PreloadResult.DEFERRED
         require(preferredAccel in setOf("CPU", "GPU", "NPU")) {
             "Unsupported LiteRT backend: $preferredAccel"
@@ -737,6 +755,7 @@ class LiteRtRuntime(
             gpuUseIrModel = effectiveGpuIrModel(gpuUseIrModel, accel),
             visionAccelerator = visionAccelerator,
         )
+        if (!isCurrent()) return@withLock PreloadResult.FAILED
         val existing = loaded
         if (existing?.engineKey == key) return@withLock PreloadResult.READY
         // streamTurns holds this same mutex for the entire generation. Protect also
@@ -764,6 +783,7 @@ class LiteRtRuntime(
         publishBackendStatus()
 
 
+        if (!isCurrent()) return@withLock PreloadResult.FAILED
         try {
             val engine = createEngineWithBackend(key, accel)
             preloaded = PreloadedEngine(
@@ -2018,3 +2038,7 @@ class LiteRtRuntime(
                 joinedMessage.contains("gpu_backend_opengl", ignoreCase = true)
     }
 }
+
+/** Zero means due now; a reserved request is checked again without closing its engine. */
+internal fun idleReleaseWaitMs(lastUseMs: Long, nowMs: Long, timeoutMs: Long, reserved: Boolean): Long =
+    if (reserved) minOf(timeoutMs, 1000L) else (timeoutMs - (nowMs - lastUseMs)).coerceAtLeast(0L)

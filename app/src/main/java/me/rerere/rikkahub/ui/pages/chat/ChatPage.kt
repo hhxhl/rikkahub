@@ -182,26 +182,23 @@ fun ChatPage(
     val selectedLocalModelId = currentChatModel?.takeIf {
         it.findProvider(setting.providers) is ProviderSetting.LiteRtLocal
     }?.modelId
-    LaunchedEffect(id, selectedLocalModelId, currentChatModel, assistant, conversation.config,
+    ForegroundPreloadEffect(id, selectedLocalModelId, currentChatModel, assistant, conversation.config,
         conversation.customSystemPrompt, conversation.workspaceCwd, conversation.modeInjectionIds,
-        conversation.lorebookIds, setting.init, lifecycleState) {
-        // Leaving the chat screen (for example to inspect LiteRT settings) must not
-        // cancel an in-flight Engine preload. Only a real model selection change
-        // while this page is resumed should update the preloader's selection.
-        if (!setting.init && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)) {
-            liteRtPreloader.onModelSelected(selectedLocalModelId)
+        conversation.lorebookIds, setting.init) { isCurrent ->
+        if (!setting.init) {
+            liteRtPreloader.onModelSelected(selectedLocalModelId, isCurrent)
             // Also notify on an online selection, invalidating older queued local prewarm work.
-            vm.prewarmLocalPrefix()
+            vm.prewarmLocalPrefix(isCurrent)
         }
     }
-    LaunchedEffect(id, assistant.knowledgeBaseIds, assistant.knowledgeSearchMode,
+    ForegroundPreloadEffect(id, assistant.knowledgeBaseIds, assistant.knowledgeSearchMode,
         assistant.knowledgeMaxTokens, setting.embeddingModelId, setting.embeddingBackend,
-        setting.init, lifecycleState) {
-        if (!setting.init && lifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
+        setting.init) { isCurrent ->
+        if (!setting.init &&
             assistant.knowledgeBaseIds.isNotEmpty() && assistant.knowledgeMaxTokens > 0 &&
             assistant.knowledgeSearchMode != me.rerere.rikkahub.data.model.KnowledgeRetrievalMode.KEYWORD &&
             setting.embeddingModelId != null) {
-            knowledgeRepository.preloadForChat(embeddingScope)
+            knowledgeRepository.preloadForChat(embeddingScope, isCurrent)
         }
     }
     LaunchedEffect(assistantVoiceRequested, setting.init, currentChatModel, lifecycleState) {

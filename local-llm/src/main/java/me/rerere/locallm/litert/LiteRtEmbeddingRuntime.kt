@@ -61,8 +61,18 @@ class LiteRtEmbeddingRuntime(
         return Key(file.path, file.length(), file.lastModified(), cacheDir, backend)
     }
 
-    suspend fun preload(modelPath: String, backend: EmbeddingBackend, cacheDir: String? = null) = withContext(Dispatchers.Default) {
+    suspend fun preload(
+        modelPath: String,
+        backend: EmbeddingBackend,
+        cacheDir: String? = null,
+        isCurrent: () -> Boolean = { true },
+    ) = withContext(Dispatchers.Default) {
         mutex.withLock {
+            // Check after waiting for another embedding request/idle release.
+            if (!isCurrent()) {
+                Log.i(TAG, "embeddingPreload=skipped reason=page-not-current")
+                return@withLock
+            }
             idleJob?.cancel()
             idleEpoch++
             try {
@@ -189,9 +199,14 @@ class LiteRtEmbeddingRuntime(
                 if (epoch == idleEpoch) {
                     val before = Debug.getPss()
                     val start = SystemClock.elapsedRealtime()
-                    disposeLocked()
-                    idleJob = null
-                    Log.i(TAG, "perf: embeddingIdleReleased releaseMs=${SystemClock.elapsedRealtime() - start} processPssBeforeKb=$before processPssAfterKb=${Debug.getPss()}")
+                    try {
+                        disposeLocked()
+                        Log.i(TAG, "perf: embeddingIdleReleased releaseMs=${SystemClock.elapsedRealtime() - start} processPssBeforeKb=$before processPssAfterKb=${Debug.getPss()}")
+                    } catch (failure: Exception) {
+                        Log.e(TAG, "Embedding idle release failed", failure)
+                    } finally {
+                        idleJob = null
+                    }
                 }
             }
         }
