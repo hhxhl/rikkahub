@@ -120,6 +120,15 @@ class ProviderAccountManager(
 
     suspend fun logout(providerId: Uuid) {
         cancelLogin(providerId)
+        val account = findAccount(providerId)
+        // Legacy account providers only sign out locally. Do not wait for an
+        // in-flight refresh: its conditional credential replacement must fail.
+        if (account !is ProviderSetting.ChatGPT || !account.officialOAuth) {
+            persistCredential(providerId, null)
+            return
+        }
+
+        // Official OAuth revokes the latest token after any rotation completes.
         val lock = refreshLocks.computeIfAbsent(providerId) { Mutex() }
         lock.withLock {
             val provider = findAccount(providerId)
