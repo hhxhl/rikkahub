@@ -1,6 +1,7 @@
 package me.rerere.rikkahub.ui.pages.chat
 
 import android.net.Uri
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
@@ -83,6 +84,7 @@ import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.getStoredAssistantOf
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.BackgroundShellStatus
 import me.rerere.rikkahub.service.ChatError
@@ -194,11 +196,18 @@ fun ChatPage(
     ForegroundPreloadEffect(id, assistant.knowledgeBaseIds, assistant.knowledgeSearchMode,
         assistant.knowledgeMaxTokens, setting.embeddingModelId, setting.embeddingBackend,
         setting.init) { isCurrent ->
-        if (!setting.init &&
-            assistant.knowledgeBaseIds.isNotEmpty() && assistant.knowledgeMaxTokens > 0 &&
-            assistant.knowledgeSearchMode != me.rerere.rikkahub.data.model.KnowledgeRetrievalMode.KEYWORD &&
-            setting.embeddingModelId != null) {
-            knowledgeRepository.preloadForChat(embeddingScope, assistant.knowledgeBaseIds, isCurrent)
+        val stored = setting.getStoredAssistantOf(conversation)
+        val reason = when {
+            setting.init -> "settings-loading"
+            assistant.knowledgeBaseIds.isEmpty() -> "no-library"
+            assistant.knowledgeMaxTokens <= 0 -> "zero-budget"
+            assistant.knowledgeSearchMode == me.rerere.rikkahub.data.model.KnowledgeRetrievalMode.KEYWORD -> "keyword-only"
+            setting.embeddingModelId == null -> "no-embedding-model"
+            else -> "eligible"
+        }
+        Log.i("KnowledgeRepository", "stage=preload-policy conversationId=$id conversationAssistantId=${conversation.assistantId} assistantId=${assistant.id} storedAssistantId=${stored.id} currentAssistantId=${setting.assistantId} assistantLibraryIds=${stored.knowledgeBaseIds} conversationLibraryIds=${conversation.config?.knowledgeBaseIds} knowledgeBaseIds=${assistant.knowledgeBaseIds} knowledgeSearchMode=${assistant.knowledgeSearchMode} knowledgeMaxTokens=${assistant.knowledgeMaxTokens} embeddingModelId=${setting.embeddingModelId} decision=${if (reason == "eligible") "request" else "skip"} reason=$reason")
+        if (reason == "eligible") {
+            knowledgeRepository.preloadForChat(embeddingScope, assistant.knowledgeBaseIds, isCurrent, conversationId = id.toString())
         }
     }
     LaunchedEffect(assistantVoiceRequested, setting.init, currentChatModel, lifecycleState) {

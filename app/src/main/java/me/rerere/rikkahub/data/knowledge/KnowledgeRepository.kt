@@ -64,16 +64,29 @@ class KnowledgeRepository(
     private suspend fun existingLibraryIds(ids: Set<String>): Set<String> =
         if (ids.isEmpty()) emptySet() else store.libraries().map { it.id }.toSet().intersect(ids)
 
-    fun preloadForChat(scope: AppScope, libraryIds: Set<String>, isCurrent: () -> Boolean = { true }) {
+    fun preloadForChat(scope: AppScope, libraryIds: Set<String>, isCurrent: () -> Boolean = { true }, conversationId: String? = null) {
         scope.launch(Dispatchers.IO) {
             try {
-                if (!isCurrent()) return@launch
-                if (existingLibraryIds(libraryIds).isEmpty()) {
-                    Log.i("KnowledgeRepository", "embeddingPreload=skipped reason=no-valid-library")
+                if (!isCurrent()) {
+                    Log.i("KnowledgeRepository", "stage=preload conversationId=$conversationId embeddingPreload=skipped reason=page-not-current")
                     return@launch
                 }
-                val model = selected() ?: return@launch
-                if (!isCurrent()) return@launch
+                val validLibraries = existingLibraryIds(libraryIds)
+                Log.i("KnowledgeRepository", "stage=preload-validation conversationId=$conversationId knowledgeBaseIds=$libraryIds validLibraryIds=$validLibraries")
+                if (validLibraries.isEmpty()) {
+                    Log.i("KnowledgeRepository", "stage=preload conversationId=$conversationId embeddingPreload=skipped reason=no-valid-library")
+                    return@launch
+                }
+                val model = selected()
+                if (model == null) {
+                    Log.i("KnowledgeRepository", "stage=preload conversationId=$conversationId embeddingPreload=skipped reason=no-resolved-model")
+                    return@launch
+                }
+                if (!isCurrent()) {
+                    Log.i("KnowledgeRepository", "stage=preload conversationId=$conversationId embeddingPreload=skipped reason=page-not-current")
+                    return@launch
+                }
+                Log.i("KnowledgeRepository", "stage=preload conversationId=$conversationId embeddingPreload=requested backend=${model.backend}")
                 runtime.preload(model.path, model.backend, isCurrent = isCurrent)
                 if (selected() != model) invalidateSelection()
             } catch (e: CancellationException) {
@@ -142,12 +155,20 @@ class KnowledgeRepository(
         return search(setOf(library), query, mode, limit, minCosine, task)
     }
 
-    suspend fun search(libraries: Set<String>, query: String, mode: KnowledgeSearchMode, limit: Int, minCosine: Double, task: KnowledgeTask = KnowledgeTask.SEARCH): List<KnowledgeHit> {
-        if (query.isBlank() || libraries.isEmpty()) return emptyList()
+    suspend fun search(libraries: Set<String>, query: String, mode: KnowledgeSearchMode, limit: Int, minCosine: Double, task: KnowledgeTask = KnowledgeTask.SEARCH, conversationId: String? = null): List<KnowledgeHit> {
+        if (query.isBlank() || libraries.isEmpty()) {
+            Log.i("KnowledgeRepository", "stage=search conversationId=$conversationId decision=skip reason=${if (libraries.isEmpty()) "no-library" else "blank-query"} knowledgeBaseIds=$libraries")
+            return emptyList()
+        }
         val started = android.os.SystemClock.elapsedRealtime()
         val validLibraries = existingLibraryIds(libraries)
-        if (validLibraries.isEmpty()) return emptyList()
+        Log.i("KnowledgeRepository", "stage=search-validation conversationId=$conversationId knowledgeBaseIds=$libraries validLibraryIds=$validLibraries mode=$mode")
+        if (validLibraries.isEmpty()) {
+            Log.i("KnowledgeRepository", "stage=search conversationId=$conversationId decision=skip reason=no-valid-library")
+            return emptyList()
+        }
         val model = if (mode == KnowledgeSearchMode.KEYWORD) null else selected()
+        Log.i("KnowledgeRepository", "stage=search conversationId=$conversationId decision=search embedding=${if (model != null) "requested" else "skipped"} reason=${when { mode == KnowledgeSearchMode.KEYWORD -> "keyword-only"; model == null -> "no-resolved-model"; else -> "eligible" }} backend=${model?.backend}")
         val vector = try {
             model?.let { runtime.embed(it.path, if (it.gemma) task.formatQuery(query) else query, backend = it.backend) }?.also {
                 check(selected() == model) { "Embedding model changed during search" }

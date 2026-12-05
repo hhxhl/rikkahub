@@ -177,6 +177,12 @@ class AssistantDetailVM(
                         }
                     })
             }
+            val actual = settingsStore.awaitLoaded().assistants.find { it.id == assistant.id }
+            if (replaced == null || replaced?.knowledgeBaseIds != assistant.knowledgeBaseIds ||
+                replaced?.knowledgeSearchMode != assistant.knowledgeSearchMode ||
+                replaced?.knowledgeMaxTokens != assistant.knowledgeMaxTokens) {
+                Log.i("KnowledgeRepository", "stage=assistant-update assistantId=${assistant.id} previousLibraryIds=${replaced?.knowledgeBaseIds} requestedLibraryIds=${assistant.knowledgeBaseIds} savedLibraryIds=${actual?.knowledgeBaseIds} knowledgeSearchMode=${actual?.knowledgeSearchMode} knowledgeMaxTokens=${actual?.knowledgeMaxTokens}")
+            }
             replaced?.let { old ->
                 checkAvatarDelete(old = old, new = assistant) // 删除旧头像
                 checkBackgroundDelete(old = old, new = assistant) // 删除旧背景

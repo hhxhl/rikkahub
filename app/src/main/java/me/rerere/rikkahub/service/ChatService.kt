@@ -1335,7 +1335,8 @@ class ChatService(
             val settings = settingsStore.awaitLoaded()
             val conversation = session.state.value
             val stored = settings.getStoredAssistantOf(conversation)
-            val updated = update(settings.getAssistantOf(conversation))
+            val previous = settings.getAssistantOf(conversation)
+            val updated = update(previous)
             val assistant = updated.withoutConversationFields(conversation, stored)
             session.updateMetadata(
                 transform = { it.withAssistantUpdate(updated, settings) },
@@ -1345,6 +1346,12 @@ class ChatService(
                 settingsStore.update { latest ->
                     latest.copy(assistants = latest.assistants.map { if (it.id == assistant.id) assistant else it })
                 }
+            }
+            if (previous.knowledgeBaseIds != updated.knowledgeBaseIds) {
+                val actualSettings = settingsStore.awaitLoaded()
+                val actualConversation = session.state.value
+                val actual = actualSettings.getAssistantOf(actualConversation)
+                Log.i("KnowledgeRepository", "stage=chat-update conversationId=$conversationId assistantId=${actual.id} previousLibraryIds=${previous.knowledgeBaseIds} requestedLibraryIds=${updated.knowledgeBaseIds} assistantLibraryIds=${actualSettings.getStoredAssistantOf(actualConversation).knowledgeBaseIds} conversationLibraryIds=${actualConversation.config?.knowledgeBaseIds} savedLibraryIds=${actual.knowledgeBaseIds}")
             }
         }
     }

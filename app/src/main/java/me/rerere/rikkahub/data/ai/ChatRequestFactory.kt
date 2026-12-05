@@ -55,6 +55,7 @@ import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
 import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
+import me.rerere.rikkahub.data.model.getStoredAssistantOf
 import me.rerere.rikkahub.data.repository.MemoryRepository
 import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.data.repository.memoryId
@@ -125,6 +126,8 @@ class ChatRequestFactory(
     suspend fun createContext(settings: Settings, conversation: Conversation): ChatTurnContext {
         // 模型、思考级别、搜索、工具等以会话上固定的配置为准
         val assistant = settings.getAssistantOf(conversation)
+        val stored = settings.getStoredAssistantOf(conversation)
+        Log.i("KnowledgeRepository", "stage=resolve-turn conversationId=${conversation.id} conversationAssistantId=${conversation.assistantId} assistantId=${assistant.id} storedAssistantId=${stored.id} currentAssistantId=${settings.assistantId} assistantLibraryIds=${stored.knowledgeBaseIds} conversationLibraryIds=${conversation.config?.knowledgeBaseIds} knowledgeBaseIds=${assistant.knowledgeBaseIds} knowledgeSearchMode=${assistant.knowledgeSearchMode} knowledgeMaxTokens=${assistant.knowledgeMaxTokens}")
         val model = settings.getChatModelOf(conversation)
             ?: throw IllegalStateException("No chat model selected")
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
@@ -152,7 +155,14 @@ class ChatRequestFactory(
             it.role == MessageRole.USER && !it.isContextCheckpoint && !it.isSynthetic && !it.isNoticeOnly && it.knowledgeContext == null
         } ?: return null
         val assistant = turn.assistant
-        if (assistant.knowledgeBaseIds.isEmpty() || assistant.knowledgeMaxTokens <= 0 || user.toText().isBlank()) return user.copy(knowledgeContext = "")
+        val skipReason = when {
+            assistant.knowledgeBaseIds.isEmpty() -> "no-library"
+            assistant.knowledgeMaxTokens <= 0 -> "zero-budget"
+            user.toText().isBlank() -> "blank-query"
+            else -> null
+        }
+        Log.i("KnowledgeRepository", "stage=search-policy conversationId=${turn.conversationId} assistantId=${assistant.id} knowledgeBaseIds=${assistant.knowledgeBaseIds} knowledgeSearchMode=${assistant.knowledgeSearchMode} knowledgeMaxTokens=${assistant.knowledgeMaxTokens} decision=${if (skipReason == null) "request" else "skip"} reason=${skipReason ?: "eligible"}")
+        if (skipReason != null) return user.copy(knowledgeContext = "")
         return try {
             val limit = assistant.knowledgeMaxTokens.coerceIn(0, 32768)
             val budget = if (turn.providerSetting is ProviderSetting.LiteRtLocal) {
@@ -168,12 +178,16 @@ class ChatRequestFactory(
                 else cap / 12 - knowledgeTokens(user.toText())
                 minOf(limit, available.coerceAtLeast(0))
             } else minOf(limit, if (turn.model.contextLength > 0) turn.model.contextLength / 8 else limit)
-            if (budget < 32) return user.copy(knowledgeContext = "")
+            if (budget < 32) {
+                Log.i("KnowledgeRepository", "stage=search-policy conversationId=${turn.conversationId} decision=skip reason=insufficient-budget budget=$budget")
+                return user.copy(knowledgeContext = "")
+            }
             val hits = knowledgeRepository.search(
                 assistant.knowledgeBaseIds, user.toText(),
                 me.rerere.rikkahub.data.knowledge.KnowledgeSearchMode.valueOf(assistant.knowledgeSearchMode.name),
                 assistant.knowledgeTopK.coerceIn(1, 100), assistant.knowledgeMinCosine.toDouble().coerceIn(0.0, 1.0),
                 task = assistant.knowledgeTask,
+                conversationId = turn.conversationId.toString(),
             )
             val snapshot = buildKnowledgeSnapshot(hits.map { it.text }, budget)
             Log.i(TAG, "knowledge: hits=${hits.size} budget=$budget injected=${knowledgeTokens(snapshot)}")
