@@ -51,7 +51,20 @@ internal class McpOAuthCoordinator(
         val job = appScope.launch {
             updateStatus(config.id, McpStatus.Authorizing)
             try {
-                authorize(config, context.applicationContext)
+                val latest = settingsStore.settingsFlow.value.mcpServers.find { it.id == config.id }
+                    ?: error("MCP server no longer exists")
+                check(latest.serverUrl == config.serverUrl) { "MCP server URL changed" }
+                require(latest.commonOptions.headers.none { it.first.equals("Authorization", ignoreCase = true) }) {
+                    "Remove the manual Authorization header before using OAuth."
+                }
+                val state = (latest.commonOptions.oauth ?: McpOAuthState()).copy(
+                    enabled = true, accessToken = null, refreshToken = null, expiresAt = 0L,
+                )
+                val prepared = persistOAuthState(latest, state)
+                authorize(prepared, context.applicationContext)
+                if (prepared.commonOptions.executionMode == McpExecutionMode.SERVER) {
+                    updateStatus(config.id, McpStatus.Idle)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -74,19 +87,31 @@ internal class McpOAuthCoordinator(
     }
 
     suspend fun clearAuthorization(config: McpServerConfig): McpServerConfig {
-        persistOAuthState(config.id, null)
-        return settingsStore.settingsFlow.value.mcpServers.find { it.id == config.id }
-            ?: config.clone(commonOptions = config.commonOptions.copy(oauth = null))
+        authorizationJobs.remove(config.id)?.cancel()
+        val latest = settingsStore.settingsFlow.value.mcpServers.find { it.id == config.id }
+            ?: return config.clone(commonOptions = config.commonOptions.copy(oauth = null))
+        return persistOAuthState(latest, null)
     }
 
     /**
      * 按 serverId 串行刷新。获得锁后重新读取配置，避免并发工具调用重复使用同一个 refresh token。
      */
-    suspend fun ensureFreshToken(configInput: McpServerConfig): McpServerConfig {
+    suspend fun ensureFreshToken(configInput: McpServerConfig, strict: Boolean = false): McpServerConfig {
         val lock = refreshLocks.computeIfAbsent(configInput.id) { Mutex() }
         return lock.withLock {
             val config = settingsStore.settingsFlow.value.mcpServers.find { it.id == configInput.id }
-                ?: configInput
+                ?: if (strict) error("MCP server no longer exists") else configInput
+            if (strict) {
+                check(config.serverUrl == configInput.serverUrl && config.commonOptions.enable &&
+                    config.commonOptions.executionMode == McpExecutionMode.SERVER &&
+                    config.commonOptions.oauth?.enabled == true) { "MCP configuration changed; retry the request" }
+                require(config.commonOptions.oauth?.resourceUrl == McpOAuthDiscoveryClient.canonicalResource(config.serverUrl)) {
+                    "MCP OAuth resource is not verified; authorize again."
+                }
+                require(config.commonOptions.oauth?.tokenEndpoint?.startsWith("https://", ignoreCase = true) != false) {
+                    "Hosted MCP OAuth requires HTTPS token endpoints."
+                }
+            }
             val oauth = config.commonOptions.oauth ?: return@withLock config
             if (!oauth.enabled || oauth.refreshToken.isNullOrBlank()) return@withLock config
 
@@ -96,7 +121,7 @@ internal class McpOAuthCoordinator(
 
             val tokenEndpoint = oauth.tokenEndpoint ?: return@withLock config
             val clientId = oauth.clientId ?: return@withLock config
-            runCatching {
+            try {
                 val token = oauthClient.refreshToken(
                     OAuthHttpClient.RefreshTokenRequest(
                         tokenEndpoint = tokenEndpoint,
@@ -113,11 +138,13 @@ internal class McpOAuthCoordinator(
                     expiresAt = computeExpiry(token.expiresIn),
                     scope = token.scope ?: oauth.scope,
                 )
-                persistOAuthState(config.id, updated)
-                config.clone(commonOptions = config.commonOptions.copy(oauth = updated))
-            }.getOrElse {
-                Log.w(TAG, "Token refresh failed for ${config.commonOptions.name}: ${it.message}")
-                config
+                persistOAuthState(config, updated)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "MCP OAuth token refresh failed for ${config.commonOptions.name}")
+                if (strict) error("MCP OAuth token refresh failed; authorize again or retry.")
+                settingsStore.settingsFlow.value.mcpServers.find { it.id == config.id } ?: config
             }
         }
     }
@@ -150,6 +177,11 @@ internal class McpOAuthCoordinator(
             ?: error("授权服务器缺少 authorization_endpoint")
         val tokenEndpoint = metadata.tokenEndpoint
             ?: error("授权服务器缺少 token_endpoint")
+        if (config.commonOptions.executionMode == McpExecutionMode.SERVER) {
+            require(listOfNotNull(serverUrl, authorizationEndpoint, tokenEndpoint, metadata.registrationEndpoint).all {
+                it.startsWith("https://", ignoreCase = true)
+            }) { "Hosted MCP OAuth requires HTTPS endpoints." }
+        }
         val scope = config.commonOptions.oauth?.scope
             ?: protectedResource?.scopesSupported?.joinToString(" ")
             ?: metadata.scopesSupported?.joinToString(" ")
@@ -189,8 +221,8 @@ internal class McpOAuthCoordinator(
                 clientSecret = registration.clientSecret
             }
 
-            persistOAuthState(
-                config.id,
+            val registered = persistOAuthState(
+                config,
                 (existing ?: McpOAuthState()).copy(
                     enabled = true,
                     clientId = clientId,
@@ -200,6 +232,7 @@ internal class McpOAuthCoordinator(
                     registrationEndpoint = metadata.registrationEndpoint,
                     redirectUri = redirectUri,
                     scope = scope,
+                    resourceUrl = resource,
                 )
             )
 
@@ -235,7 +268,7 @@ internal class McpOAuthCoordinator(
                 )
             )
             persistOAuthState(
-                config.id,
+                registered,
                 McpOAuthState(
                     enabled = true,
                     clientId = clientId,
@@ -248,6 +281,7 @@ internal class McpOAuthCoordinator(
                     accessToken = token.accessToken,
                     refreshToken = token.refreshToken,
                     expiresAt = computeExpiry(token.expiresIn),
+                    resourceUrl = resource,
                 )
             )
         } finally {
@@ -260,15 +294,21 @@ internal class McpOAuthCoordinator(
     private fun buildAuthorizationError(error: String, description: String?): String =
         if (description.isNullOrBlank()) "授权失败: $error" else "授权失败: $error ($description)"
 
-    private suspend fun persistOAuthState(configId: Uuid, oauth: McpOAuthState?) {
+    private suspend fun persistOAuthState(expected: McpServerConfig, oauth: McpOAuthState?): McpServerConfig {
+        var updated: McpServerConfig? = null
         settingsStore.update { old ->
             old.copy(
                 mcpServers = old.mcpServers.map { server ->
-                    if (server.id != configId) server
-                    else server.clone(commonOptions = server.commonOptions.copy(oauth = oauth))
+                    if (server.id != expected.id || server.serverUrl != expected.serverUrl ||
+                        server.commonOptions.oauth != expected.commonOptions.oauth) server
+                    else server.clone(commonOptions = server.commonOptions.copy(oauth = oauth)).also { updated = it }
                 }
             )
         }
+        checkNotNull(updated) { "MCP OAuth configuration changed; retry authorization." }
+        return settingsStore.settingsFlow.value.mcpServers.find { it.id == expected.id &&
+            it.serverUrl == expected.serverUrl && it.commonOptions.oauth == oauth }
+            ?: error("MCP OAuth configuration changed; retry authorization.")
     }
 
     private fun computeExpiry(expiresIn: Long?): Long =

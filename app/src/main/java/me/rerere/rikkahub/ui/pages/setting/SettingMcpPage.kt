@@ -74,6 +74,7 @@ import me.rerere.rikkahub.data.ai.mcp.McpExecutionMode
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
 import me.rerere.rikkahub.data.ai.mcp.McpStatus
+import me.rerere.rikkahub.data.ai.mcp.serverUrl
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.ItemAction
 import me.rerere.rikkahub.ui.components.ui.ItemActionMenu
@@ -213,6 +214,7 @@ private fun McpServerItem(
 ) {
     val mcpManager = koinInject<McpManager>()
     val status by mcpManager.getStatus(item).collectAsStateWithLifecycle(McpStatus.Idle)
+    val oauthScope = rememberCoroutineScope()
     var showDeleteDialog by remember { mutableStateOf(false) }
     var errorDetail by remember { mutableStateOf<McpStatus.Error?>(null) }
 
@@ -334,6 +336,26 @@ private fun McpServerItem(
                         modifier = Modifier.clickable { errorDetail = error },
                     )
                 }
+                if (item.commonOptions.executionMode == McpExecutionMode.SERVER &&
+                    status != McpStatus.Authorizing &&
+                    item.commonOptions.headers.none { it.first.equals("Authorization", ignoreCase = true) } &&
+                    item.serverUrl.startsWith("https://", ignoreCase = true)) {
+                    val context = LocalContext.current
+                    val authorized = item.commonOptions.oauth?.isAuthorized == true
+                    Text(
+                        text = if (authorized) "OAuth 已授权（凭据将发送给所选模型服务）" else "可选 OAuth（凭据将发送给所选模型服务）",
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                    TextButton(onClick = { mcpManager.startAuthorization(item, context) }) {
+                        Text(if (authorized) "重新授权" else "OAuth 授权")
+                    }
+                }
+                if (item.commonOptions.executionMode == McpExecutionMode.SERVER &&
+                    item.commonOptions.oauth?.enabled == true && status != McpStatus.Authorizing) {
+                    TextButton(onClick = { oauthScope.launch { mcpManager.clearAuthorization(item) } }) {
+                        Text("清除本地 OAuth 授权")
+                    }
+                }
                 if (status == McpStatus.NeedsAuthorization) {
                     val context = LocalContext.current
                     Text(
@@ -341,11 +363,13 @@ private fun McpServerItem(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                     )
-                    Button(
-                        onClick = { mcpManager.startAuthorization(item, context) },
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                    ) {
-                        Text("OAuth 授权")
+                    if (item.commonOptions.executionMode == McpExecutionMode.CLIENT) {
+                        Button(
+                            onClick = { mcpManager.startAuthorization(item, context) },
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                        ) {
+                            Text("OAuth 授权")
+                        }
                     }
                 }
                 if (status == McpStatus.Authorizing) {

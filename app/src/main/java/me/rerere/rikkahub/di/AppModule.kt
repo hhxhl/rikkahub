@@ -135,6 +135,7 @@ val appModule = module {
             templateTransformer = get(),
             workspaceRepository = get(),
             knowledgeRepository = get(),
+            mcpManager = get(),
         )
     }
 

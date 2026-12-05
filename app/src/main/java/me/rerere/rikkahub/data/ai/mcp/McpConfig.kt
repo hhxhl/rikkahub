@@ -41,6 +41,8 @@ data class McpOAuthState(
     val accessToken: String? = null,
     val refreshToken: String? = null,
     val expiresAt: Long = 0L, // epoch millis, 0 表示未知/不过期
+    // The resource originally authorized. Unbound legacy tokens require reauthorization for hosted execution.
+    val resourceUrl: String? = null,
 ) {
     val isAuthorized: Boolean get() = !accessToken.isNullOrBlank()
 

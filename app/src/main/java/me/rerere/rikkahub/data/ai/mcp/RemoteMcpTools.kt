@@ -54,11 +54,15 @@ internal fun remoteMcpTools(
         require(url != null && url.isHttps && url.username.isEmpty() && url.password.isEmpty()) {
             "Server MCP requires an HTTPS server URL without embedded credentials."
         }
-        require(server.commonOptions.oauth?.enabled != true) {
-            "Server MCP OAuth is not supported yet. Configure a token in request headers."
-        }
+        val oauth = server.commonOptions.oauth?.takeIf { it.enabled }
         val headers = linkedMapOf<String, String>()
         var authorization: String? = null
+        if (oauth != null) {
+            require(server.commonOptions.headers.none { it.first.equals("Authorization", ignoreCase = true) }) {
+                "MCP OAuth cannot be combined with a manual Authorization header."
+            }
+            authorization = requireHostedOAuthToken(server)
+        }
         for ((name, value) in server.commonOptions.headers) {
             if (name.isBlank()) continue
             if (name.equals("Authorization", ignoreCase = true) && value.startsWith("Bearer ", ignoreCase = true)) {
@@ -77,4 +81,18 @@ internal fun remoteMcpTools(
         RemoteMcpTool(server.commonOptions.name, url.toString(), authorization, headers,
             server.commonOptions.remoteApprovalPolicy, binding)
     }
+}
+
+/** Hosted execution must never fall back to a manual or expired credential. */
+internal fun requireHostedOAuthToken(server: McpServerConfig, now: Long = System.currentTimeMillis()): String {
+    val oauth = requireNotNull(server.commonOptions.oauth?.takeIf { it.enabled }) {
+        "MCP OAuth is not enabled."
+    }
+    require(oauth.resourceUrl == McpOAuthDiscoveryClient.canonicalResource(server.serverUrl)) {
+        "MCP OAuth resource is not verified; authorize again."
+    }
+    require(oauth.expiresAt == 0L || oauth.expiresAt > now) { "MCP OAuth token expired; authorize again." }
+    val token = oauth.accessToken
+    require(!token.isNullOrBlank() && token.none { it.isWhitespace() }) { "MCP OAuth authorization required." }
+    return token
 }

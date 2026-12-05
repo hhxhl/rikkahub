@@ -23,7 +23,7 @@ import me.rerere.ai.provider.ProviderManager
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.ai.provider.TextGenerationParams
 import me.rerere.locallm.litert.LiteRtProvider
-import me.rerere.rikkahub.data.ai.mcp.remoteMcpTools
+import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.limitContext
@@ -103,6 +103,7 @@ class ChatRequestFactory(
     templateTransformer: TemplateTransformer,
     workspaceRepository: WorkspaceRepository,
     private val knowledgeRepository: me.rerere.rikkahub.data.knowledge.KnowledgeRepository,
+    private val mcpManager: McpManager,
 ) {
     private val inputTransformers: List<InputMessageTransformer> = listOf(
         TimeReminderTransformer,
@@ -408,7 +409,7 @@ class ChatRequestFactory(
                 addAll(turn.model.customBodies)
             },
             sessionId = turn.conversationId.toString(),
-            remoteMcpTools = remoteMcpTools(turn.settings.mcpServers, assistant.mcpServers, turn.providerSetting, turn.model.modelId),
+            remoteMcpTools = mcpManager.prepareRemoteTools(turn.settings.mcpServers, assistant.mcpServers, turn.providerSetting, turn.model.modelId),
         )
         val supportsRemote = (turn.providerSetting as? ProviderSetting.OpenAI)?.useResponseApi == true
         return StepRequest(if (supportsRemote) requestMessages else requestMessages.map { message ->

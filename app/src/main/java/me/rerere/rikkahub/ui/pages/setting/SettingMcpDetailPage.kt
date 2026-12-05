@@ -80,6 +80,8 @@ import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.mcp.McpExecutionMode
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.mcp.McpServerConfig
+import me.rerere.rikkahub.data.ai.mcp.serverUrl
+import me.rerere.rikkahub.data.ai.mcp.McpOAuthState
 import me.rerere.rikkahub.data.ai.mcp.McpTool
 import me.rerere.rikkahub.ui.components.nav.BackButton
 import me.rerere.rikkahub.ui.components.ui.PagerTab
@@ -133,6 +135,9 @@ fun SettingMcpDetailPage(id: Uuid, vm: SettingVM = koinViewModel()) {
                                 headers = draft.commonOptions.headers,
                                 executionMode = draft.commonOptions.executionMode,
                                 remoteApprovalPolicy = draft.commonOptions.remoteApprovalPolicy,
+                                // Credentials are scoped to the URL; editing it requires a new authorization.
+                                oauth = if (server.serverUrl == draft.serverUrl) server.commonOptions.oauth
+                                    else server.commonOptions.oauth?.takeIf { it.enabled }?.let { McpOAuthState(enabled = true) },
                             )
                         )
                     } else {

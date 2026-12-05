@@ -89,10 +89,19 @@ class McpManager(
 
     init {
         appScope.launch {
+            var previousIds = emptySet<Uuid>()
             settingsStore.settingsFlow
                 .map { settings -> settings.mcpServers }
                 .distinctUntilChanged()
-                .collect(sessionRegistry::reconcile)
+                .collect { configs ->
+                    val ids = configs.map { it.id }.toSet()
+                    (previousIds - ids).forEach { id ->
+                        oauthCoordinator.forget(id)
+                        statusStore.remove(id)
+                    }
+                    previousIds = ids
+                    sessionRegistry.reconcile(configs)
+                }
         }
     }
 
@@ -131,6 +140,50 @@ class McpManager(
         }
     }
 
+    /** Resolve credentials on every model request, including approval continuations. */
+    internal suspend fun prepareRemoteTools(
+        snapshot: List<McpServerConfig>,
+        selected: Set<Uuid>,
+        provider: me.rerere.ai.provider.ProviderSetting,
+        modelId: String,
+    ): List<me.rerere.ai.provider.RemoteMcpTool> {
+        val active = snapshot.filter { it.id in selected && it.commonOptions.enable &&
+            it.commonOptions.executionMode == McpExecutionMode.SERVER }
+        val refreshed = active.map { original ->
+            val latest = settingsStore.settingsFlow.value.mcpServers.find { it.id == original.id &&
+                it.commonOptions.enable && it.commonOptions.executionMode == McpExecutionMode.SERVER }
+                ?: error("MCP server configuration changed; retry the request")
+            check(latest.serverUrl == original.serverUrl) { "MCP server URL changed; retry the request" }
+            check(original.commonOptions.oauth?.enabled != true || latest.commonOptions.oauth?.enabled == true) {
+                "MCP OAuth authorization was cleared; retry the request"
+            }
+            if (latest.commonOptions.oauth?.enabled != true) latest
+            else {
+                require(latest.commonOptions.headers.none { it.first.equals("Authorization", ignoreCase = true) }) {
+                    "MCP OAuth cannot be combined with a manual Authorization header."
+                }
+                try {
+                    val fresh = oauthCoordinator.ensureFreshToken(latest, strict = true)
+                    requireHostedOAuthToken(fresh)
+                    statusStore.update(fresh.id, McpStatus.Idle)
+                    fresh
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (statusStore.status.value[latest.id] != McpStatus.Authorizing) {
+                        statusStore.update(latest.id, McpStatus.NeedsAuthorization)
+                    }
+                    throw e
+                }
+            }
+        }
+        val current = settingsStore.settingsFlow.value.mcpServers
+        check(refreshed.all { resolved -> current.any { it == resolved } }) {
+            "MCP configuration changed; retry the request"
+        }
+        return remoteMcpTools(refreshed, selected, provider, modelId)
+    }
+
     suspend fun addClient(config: McpServerConfig) = sessionRegistry.addClient(config)
 
     suspend fun removeClient(config: McpServerConfig) = sessionRegistry.removeClient(config)
@@ -147,7 +200,11 @@ class McpManager(
 
     suspend fun clearAuthorization(config: McpServerConfig) {
         val freshConfig = oauthCoordinator.clearAuthorization(config)
-        sessionRegistry.addClient(freshConfig)
+        if (freshConfig.commonOptions.executionMode == McpExecutionMode.CLIENT) {
+            sessionRegistry.addClient(freshConfig)
+        } else {
+            statusStore.update(config.id, McpStatus.Idle)
+        }
     }
 
     private suspend fun convertImageContentToFilePart(image: ImageContent): UIMessagePart.Image {

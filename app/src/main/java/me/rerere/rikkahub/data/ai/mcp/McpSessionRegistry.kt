@@ -111,8 +111,11 @@ internal class McpSessionRegistry(
 
         (sessions.keys - activeConfigs.keys).forEach { configId ->
             val detached = sessions.remove(configId) ?: return@forEach
-            oauthCoordinator.forget(configId)
-            statusStore.remove(configId)
+            // Detaching a client does not revoke OAuth: hosted execution shares the same credential.
+            if (configs.none { it.id == configId }) {
+                oauthCoordinator.forget(configId)
+                statusStore.remove(configId)
+            }
             appScope.launch { closeSession(detached) }
         }
 
@@ -188,9 +191,10 @@ internal class McpSessionRegistry(
 
     suspend fun removeClient(config: McpServerConfig) {
         val session = sessions.remove(config.id)
-        oauthCoordinator.forget(config.id)
+        val current = settingsStore.settingsFlow.value.mcpServers.find { it.id == config.id }
+        if (current == null) oauthCoordinator.forget(config.id)
         if (session != null) closeSession(session)
-        statusStore.remove(config.id)
+        if (current?.commonOptions?.executionMode != McpExecutionMode.SERVER) statusStore.remove(config.id)
     }
 
     suspend fun syncAll() {
