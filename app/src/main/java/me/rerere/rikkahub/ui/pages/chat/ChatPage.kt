@@ -198,7 +198,7 @@ fun ChatPage(
             assistant.knowledgeBaseIds.isNotEmpty() && assistant.knowledgeMaxTokens > 0 &&
             assistant.knowledgeSearchMode != me.rerere.rikkahub.data.model.KnowledgeRetrievalMode.KEYWORD &&
             setting.embeddingModelId != null) {
-            knowledgeRepository.preloadForChat(embeddingScope, isCurrent)
+            knowledgeRepository.preloadForChat(embeddingScope, assistant.knowledgeBaseIds, isCurrent)
         }
     }
     LaunchedEffect(assistantVoiceRequested, setting.init, currentChatModel, lifecycleState) {

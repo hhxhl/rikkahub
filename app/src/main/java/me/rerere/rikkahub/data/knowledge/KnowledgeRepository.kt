@@ -61,10 +61,17 @@ class KnowledgeRepository(
         return ModelFile(file.path, "$version:${file.path}:${file.length()}:${file.lastModified()}", gemma, EmbeddingBackend.fromStored(accelerators[model.modelId]))
     }
 
-    fun preloadForChat(scope: AppScope, isCurrent: () -> Boolean = { true }) {
+    private suspend fun existingLibraryIds(ids: Set<String>): Set<String> =
+        if (ids.isEmpty()) emptySet() else store.libraries().map { it.id }.toSet().intersect(ids)
+
+    fun preloadForChat(scope: AppScope, libraryIds: Set<String>, isCurrent: () -> Boolean = { true }) {
         scope.launch(Dispatchers.IO) {
             try {
                 if (!isCurrent()) return@launch
+                if (existingLibraryIds(libraryIds).isEmpty()) {
+                    Log.i("KnowledgeRepository", "embeddingPreload=skipped reason=no-valid-library")
+                    return@launch
+                }
                 val model = selected() ?: return@launch
                 if (!isCurrent()) return@launch
                 runtime.preload(model.path, model.backend, isCurrent = isCurrent)
@@ -138,6 +145,8 @@ class KnowledgeRepository(
     suspend fun search(libraries: Set<String>, query: String, mode: KnowledgeSearchMode, limit: Int, minCosine: Double, task: KnowledgeTask = KnowledgeTask.SEARCH): List<KnowledgeHit> {
         if (query.isBlank() || libraries.isEmpty()) return emptyList()
         val started = android.os.SystemClock.elapsedRealtime()
+        val validLibraries = existingLibraryIds(libraries)
+        if (validLibraries.isEmpty()) return emptyList()
         val model = if (mode == KnowledgeSearchMode.KEYWORD) null else selected()
         val vector = try {
             model?.let { runtime.embed(it.path, if (it.gemma) task.formatQuery(query) else query, backend = it.backend) }?.also {
@@ -151,7 +160,7 @@ class KnowledgeRepository(
             null
         }
         val sqlStart = android.os.SystemClock.elapsedRealtime()
-        return store.search(libraries, query, model?.identity, vector, mode, limit, minCosine).also {
+        return store.search(validLibraries, query, model?.identity, vector, mode, limit, minCosine).also {
             val end = android.os.SystemClock.elapsedRealtime()
             Log.i("KnowledgeRepository", "perf: mode=$mode task=${task.name} hits=${it.size} vectorMs=${sqlStart-started} sqliteMs=${end-sqlStart} totalMs=${end-started} threshold=$minCosine")
         }

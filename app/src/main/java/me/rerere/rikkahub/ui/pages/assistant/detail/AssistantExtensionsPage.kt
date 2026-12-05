@@ -29,7 +29,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.TextButton
 import me.rerere.rikkahub.data.knowledge.KnowledgeLibrary
 import me.rerere.rikkahub.data.knowledge.KnowledgeRepository
-import me.rerere.rikkahub.ui.components.ui.PagerTab
 import org.koin.compose.koinInject
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -60,11 +59,7 @@ fun AssistantExtensionsPage(id: String) {
     val skills by vm.skills.collectAsStateWithLifecycle()
     val navController = LocalNavController.current
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    val knowledgeTab = remember { object : PagerTab {
-        override val icon = ExtensionTab.LOREBOOKS.icon
-        override val label: String @Composable get() = "知识库"
-    } }
-    val tabs = remember { ExtensionTab.entries.toList() + knowledgeTab }
+    val tabs = ExtensionTab.entries
     val pagerState = rememberPagerState { tabs.size }
     val knowledge = koinInject<KnowledgeRepository>()
     var libraries by remember { mutableStateOf(emptyList<KnowledgeLibrary>()) }

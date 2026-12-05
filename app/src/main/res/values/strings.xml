@@ -2008,4 +2008,7 @@
   <string name="setting_provider_page_responses_websocket">Responses WebSocket</string>
   <string name="setting_provider_page_responses_websocket_desc">Reuse a live connection and send only new input when history matches. Temporary server state is lost on disconnect; HTTP fallback retains local history. Persistent server history and remote MCP use HTTP.</string>
   <string name="setting_provider_page_chatgpt_websocket_desc">Reuse a live connection and send only new input when history matches. Temporary server state is lost on disconnect; HTTP fallback uses local history.</string>
+  <string name="extension_selector_tab_knowledge">Knowledge</string>
+  <string name="extension_selector_knowledge_empty">No knowledge libraries yet.</string>
+  <string name="extension_selector_manage_knowledge">Manage knowledge libraries</string>
 </resources>

@@ -23,6 +23,9 @@ import me.rerere.hugeicons.stroke.Puzzle
 import me.rerere.hugeicons.stroke.Zap
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.knowledge.KnowledgeLibrary
+import me.rerere.rikkahub.data.knowledge.KnowledgeRepository
+import me.rerere.rikkahub.ui.components.ai.KnowledgeLibrariesContent
 import me.rerere.rikkahub.data.skills.SkillManager
 import me.rerere.rikkahub.data.skills.SkillMetadata
 import me.rerere.rikkahub.data.model.Assistant
@@ -40,7 +43,8 @@ internal enum class ExtensionTab(
     QUICK_MESSAGES(HugeIcons.Zap, R.string.extension_selector_tab_quick_messages),
     MODE_INJECTIONS(HugeIcons.MagicWand01, R.string.extension_selector_tab_mode_injections),
     LOREBOOKS(HugeIcons.Book01, R.string.extension_selector_tab_lorebooks),
-    SKILLS(HugeIcons.Puzzle, R.string.extension_selector_tab_skills);
+    SKILLS(HugeIcons.Puzzle, R.string.extension_selector_tab_skills),
+    KNOWLEDGE(HugeIcons.Book01, R.string.extension_selector_tab_knowledge);
 
     override val label: String
         @Composable get() = stringResource(labelRes)
@@ -56,6 +60,7 @@ fun ExtensionSelector(
     onNavigateToQuickMessages: () -> Unit = {},
     onNavigateToPrompts: () -> Unit = {},
     onNavigateToSkills: () -> Unit = {},
+    onNavigateToKnowledge: () -> Unit = {},
 ) {
     val skillManager: SkillManager = koinInject()
     var skills by remember { mutableStateOf<List<SkillMetadata>>(emptyList()) }
@@ -67,6 +72,13 @@ fun ExtensionSelector(
     }
 
     val pagerState = rememberPagerState { ExtensionTab.entries.size }
+    val knowledgeRepository: KnowledgeRepository = koinInject()
+    var libraries by remember { mutableStateOf<List<KnowledgeLibrary>>(emptyList()) }
+    LaunchedEffect(pagerState.currentPage) {
+        if (ExtensionTab.entries[pagerState.currentPage] == ExtensionTab.KNOWLEDGE) {
+            libraries = knowledgeRepository.libraries()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -155,6 +167,28 @@ fun ExtensionSelector(
                             message = stringResource(R.string.extension_selector_lorebooks_empty),
                             buttonText = stringResource(R.string.extension_selector_go_to_extensions),
                             onAction = onNavigateToPrompts,
+                            icon = tab.icon,
+                        )
+                    }
+                }
+
+                ExtensionTab.KNOWLEDGE -> {
+                    if (libraries.isNotEmpty()) {
+                        KnowledgeLibrariesContent(
+                            libraries = libraries,
+                            selectedIds = assistant.knowledgeBaseIds,
+                            onToggle = { id, checked ->
+                                val newIds = if (checked) assistant.knowledgeBaseIds + id
+                                else assistant.knowledgeBaseIds - id
+                                onUpdate(assistant.copy(knowledgeBaseIds = newIds))
+                            },
+                            onManage = onNavigateToKnowledge,
+                        )
+                    } else {
+                        ExtensionEmptyState(
+                            message = stringResource(R.string.extension_selector_knowledge_empty),
+                            buttonText = stringResource(R.string.extension_selector_manage_knowledge),
+                            onAction = onNavigateToKnowledge,
                             icon = tab.icon,
                         )
                     }

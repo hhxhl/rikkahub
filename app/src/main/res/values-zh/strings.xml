@@ -2010,4 +2010,7 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="setting_provider_page_responses_websocket">Responses WebSocket</string>
   <string name="setting_provider_page_responses_websocket_desc">复用长连接，历史匹配时仅发送新增输入。断线后临时服务端状态失效，HTTP 回退仍使用本地历史。持久化历史和服务端 MCP 使用 HTTP。</string>
   <string name="setting_provider_page_chatgpt_websocket_desc">复用长连接，历史匹配时仅发送新增输入。断线后临时服务端状态失效，HTTP 回退使用本地历史。</string>
+  <string name="extension_selector_tab_knowledge">知识库</string>
+  <string name="extension_selector_knowledge_empty">暂无知识库，请先创建。</string>
+  <string name="extension_selector_manage_knowledge">管理知识库</string>
 </resources>

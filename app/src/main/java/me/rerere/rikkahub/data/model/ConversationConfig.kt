@@ -26,6 +26,8 @@ data class ConversationConfig(
     val mcpServers: Set<Uuid> = emptySet(),
     val workspaceId: Uuid? = null,
     val enabledSkills: Set<String> = emptySet(),
+    // null denotes a legacy conversation; emptySet explicitly disables knowledge.
+    val knowledgeBaseIds: Set<String>? = null,
 )
 
 // 内置搜索是模型的开关，不在助手上，由调用方另行填入
@@ -36,6 +38,7 @@ private fun Assistant.toConversationConfig() = ConversationConfig(
     mcpServers = mcpServers,
     workspaceId = workspaceId,
     enabledSkills = enabledSkills,
+    knowledgeBaseIds = knowledgeBaseIds,
 )
 
 private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
@@ -45,6 +48,7 @@ private fun Assistant.withConversationConfig(config: ConversationConfig) = copy(
     mcpServers = config.mcpServers,
     workspaceId = config.workspaceId,
     enabledSkills = config.enabledSkills,
+    knowledgeBaseIds = config.knowledgeBaseIds ?: knowledgeBaseIds,
 )
 
 /** 会话视角下的助手：会话开始后，会话持有的字段覆盖助手自身的值。 */
@@ -128,8 +132,12 @@ fun Conversation.bindConfig(settings: Settings): Conversation {
     val builtInSearch = model != null && BuiltInTools.Search in model.tools
     val config = config
     if (config != null) {
-        if (model == null || model.id == config.chatModelId) return this
-        return copy(config = config.copy(chatModelId = model.id, builtInSearch = builtInSearch))
+        val resolved = if (config.knowledgeBaseIds == null) {
+            config.copy(knowledgeBaseIds = settings.getStoredAssistantOf(this).knowledgeBaseIds)
+        } else config
+        val updated = if (model == null || model.id == resolved.chatModelId) resolved
+        else resolved.copy(chatModelId = model.id, builtInSearch = builtInSearch)
+        return if (updated == config) this else copy(config = updated)
     }
     val assistant = settings.getAssistantOf(this)
     return copy(

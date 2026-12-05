@@ -1992,4 +1992,7 @@
   <string name="setting_provider_page_responses_websocket">Responses WebSocket</string>
   <string name="setting_provider_page_responses_websocket_desc">重用長連線，歷史相符時僅傳送新增輸入。斷線後暫時伺服器狀態失效，HTTP 後備仍使用本機歷史。持久化歷史及伺服器端 MCP 使用 HTTP。</string>
   <string name="setting_provider_page_chatgpt_websocket_desc">重用長連線，歷史相符時僅傳送新增輸入。斷線後暫時伺服器端狀態失效，HTTP 後備使用本機歷史。</string>
+  <string name="extension_selector_tab_knowledge">知識庫</string>
+  <string name="extension_selector_knowledge_empty">尚無知識庫，請先建立。</string>
+  <string name="extension_selector_manage_knowledge">管理知識庫</string>
 </resources>

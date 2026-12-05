@@ -82,12 +82,41 @@ class ConversationConfigTest {
                 mcpServers = setOf(mcpServer),
                 workspaceId = workspace,
                 enabledSkills = setOf("skill"),
+                knowledgeBaseIds = emptySet(),
             ),
             bound.config,
         )
         assertEquals(setOf(injection), bound.modeInjectionIds)
         assertEquals(setOf(lorebook), bound.lorebookIds)
         assertSame(bound, bound.bindConfig(settings(assistant.copy(reasoningLevel = ReasoningLevel.OFF))))
+    }
+
+    @Test
+    fun `knowledge selection is independent for bound conversations`() {
+        val owner = assistant.copy(knowledgeBaseIds = setOf("default"))
+        val settings = settings(owner)
+        val first = conversation(owner).bindConfig(settings)
+        val second = conversation(owner).bindConfig(settings)
+        val updated = settings.getAssistantOf(first).copy(knowledgeBaseIds = emptySet())
+        val changed = first.withAssistantUpdate(updated, settings)
+
+        assertEquals(emptySet<String>(), settings.getAssistantOf(changed).knowledgeBaseIds)
+        assertEquals(setOf("default"), settings.getAssistantOf(second).knowledgeBaseIds)
+        assertEquals(owner, updated.withoutConversationFields(first, owner))
+        assertEquals(emptySet<String>(), this.settings(owner.copy(knowledgeBaseIds = setOf("new"))).getAssistantOf(changed).knowledgeBaseIds)
+    }
+
+    @Test
+    fun `legacy knowledge selection inherits then snapshots on bind`() {
+        val owner = assistant.copy(knowledgeBaseIds = setOf("default"))
+        val settings = settings(owner)
+        val bound = conversation(owner).bindConfig(settings)
+        val legacy = bound.copy(config = bound.config?.copy(knowledgeBaseIds = null))
+
+        assertEquals(setOf("default"), settings.getAssistantOf(legacy).knowledgeBaseIds)
+        assertEquals(setOf("default"), legacy.bindConfig(settings).config?.knowledgeBaseIds)
+        val disabled = legacy.withAssistantUpdate(settings.getAssistantOf(legacy).copy(knowledgeBaseIds = emptySet()), settings)
+        assertEquals(emptySet<String>(), disabled.config?.knowledgeBaseIds)
     }
 
     @Test

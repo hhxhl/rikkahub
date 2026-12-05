@@ -40,6 +40,7 @@ import me.rerere.hugeicons.stroke.Package
 import me.rerere.hugeicons.stroke.Settings03
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.skills.SkillMetadata
+import me.rerere.rikkahub.data.knowledge.KnowledgeLibrary
 import me.rerere.rikkahub.data.model.Lorebook
 import me.rerere.rikkahub.data.model.PromptInjection
 import me.rerere.rikkahub.data.model.QuickMessage
@@ -91,6 +92,33 @@ fun LorebooksContent(
             description = lorebook.description,
             checked = selectedIds.contains(lorebook.id),
             onCheckedChange = { checked -> onToggle(lorebook.id, checked) },
+            shapes = shapes,
+            colors = colors,
+        )
+    }
+}
+
+@Composable
+fun KnowledgeLibrariesContent(
+    libraries: List<KnowledgeLibrary>,
+    selectedIds: Set<String>,
+    onToggle: (String, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    contentPadding: PaddingValues = PaddingValues(0.dp),
+    colors: ListItemColors = ListItemDefaults.segmentedColors(),
+    onManage: (() -> Unit)? = null,
+) {
+    ExtensionList(
+        items = libraries,
+        modifier = modifier,
+        contentPadding = contentPadding,
+        onManage = onManage,
+        key = { it.id },
+    ) { library, shapes ->
+        ExtensionListItem(
+            title = library.name.ifBlank { stringResource(R.string.extension_content_unnamed) },
+            checked = library.id in selectedIds,
+            onCheckedChange = { checked -> onToggle(library.id, checked) },
             shapes = shapes,
             colors = colors,
         )
