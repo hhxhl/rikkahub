@@ -13,11 +13,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import me.rerere.locallm.DEFAULT_IDLE_TEARDOWN_SECONDS
+import me.rerere.locallm.LocalRuntime
+import me.rerere.locallm.LocalRuntimePreferences
 
 /**
  * Independent, text-only embedding runtime. Never owns or modifies the generation
@@ -34,11 +40,8 @@ enum class EmbeddingBackend {
 
 class LiteRtEmbeddingRuntime(
     private val scope: CoroutineScope,
-    private val idleTimeoutMs: Long = 60_000L,
+    private val prefs: LocalRuntimePreferences,
 ) {
-    init {
-        require(idleTimeoutMs >= 0)
-    }
 
     private data class Key(
         val path: String,
@@ -54,6 +57,22 @@ class LiteRtEmbeddingRuntime(
     private var loaded: Loaded? = null
     private var idleJob: Job? = null
     private var idleEpoch = 0L
+    private var idleTimeoutMs = DEFAULT_IDLE_TEARDOWN_SECONDS * 1000L
+    private var lastUseAtMs = 0L
+
+    init {
+        scope.launch(Dispatchers.Default) {
+            prefs.liteRtRuntimeSettingsFlow(LocalRuntime.LiteRT)
+                .map { it.idleTeardownSeconds }
+                .distinctUntilChanged()
+                .collect { seconds ->
+                    mutex.withLock {
+                        idleTimeoutMs = seconds * 1000L
+                        armIdleLocked()
+                    }
+                }
+        }
+    }
 
     private fun key(modelPath: String, cacheDir: String?, backend: EmbeddingBackend): Key {
         val file = File(modelPath).canonicalFile
@@ -79,6 +98,7 @@ class LiteRtEmbeddingRuntime(
                 acquireLocked(key(modelPath, cacheDir, backend))
                 Log.i(TAG, "embeddingPreload=ready backend=$backend")
             } finally {
+                lastUseAtMs = SystemClock.elapsedRealtime()
                 armIdleLocked()
             }
         }
@@ -123,6 +143,7 @@ class LiteRtEmbeddingRuntime(
                     Log.i(TAG, "perf: embeddingMs=${SystemClock.elapsedRealtime() - start} backend=${key.backend} batch=${inputs.size} dimension=${vectors.first().size} processPssKb=${Debug.getPss()}")
                     vectors
                 } finally {
+                    lastUseAtMs = SystemClock.elapsedRealtime()
                     armIdleLocked()
                 }
             }
@@ -191,17 +212,21 @@ class LiteRtEmbeddingRuntime(
     }
 
     private fun armIdleLocked() {
-        if (idleTimeoutMs == 0L || loaded == null) return
+        idleJob?.cancel()
+        idleJob = null
         val epoch = ++idleEpoch
+        val timeout = idleTimeoutMs
+        if (timeout == 0L || loaded == null) return
+        val waitMs = idleReleaseWaitMs(lastUseAtMs, SystemClock.elapsedRealtime(), timeout, false)
         idleJob = scope.launch(Dispatchers.Default) {
-            delay(idleTimeoutMs)
+            delay(waitMs)
             mutex.withLock {
                 if (epoch == idleEpoch) {
                     val before = Debug.getPss()
                     val start = SystemClock.elapsedRealtime()
                     try {
                         disposeLocked()
-                        Log.i(TAG, "perf: embeddingIdleReleased releaseMs=${SystemClock.elapsedRealtime() - start} processPssBeforeKb=$before processPssAfterKb=${Debug.getPss()}")
+                        Log.i(TAG, "perf: embeddingIdleReleased idleMs=${start - lastUseAtMs} timeoutMs=$timeout releaseMs=${SystemClock.elapsedRealtime() - start} processPssBeforeKb=$before processPssAfterKb=${Debug.getPss()}")
                     } catch (failure: Exception) {
                         Log.e(TAG, "Embedding idle release failed", failure)
                     } finally {

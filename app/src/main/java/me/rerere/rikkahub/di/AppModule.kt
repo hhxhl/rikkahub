@@ -26,7 +26,7 @@ import org.koin.dsl.module
 val appModule = module {
     single { me.rerere.locallm.LocalRuntimePreferences(get()) }
     single { me.rerere.locallm.litert.LiteRtRuntime(get(), get()) }
-    single { me.rerere.locallm.litert.LiteRtEmbeddingRuntime(get<AppScope>()) }
+    single { me.rerere.locallm.litert.LiteRtEmbeddingRuntime(get<AppScope>(), get()) }
     single { me.rerere.locallm.litert.LiteRtPreloader(get(), get()) }
 
     single { me.rerere.rikkahub.data.knowledge.KnowledgeStore(get()) }

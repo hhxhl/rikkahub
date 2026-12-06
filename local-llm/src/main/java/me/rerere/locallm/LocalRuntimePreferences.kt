@@ -17,13 +17,22 @@ import kotlinx.serialization.builtins.serializer
 
 private val Context.localRuntimeDataStore by preferencesDataStore(name = "local_runtime_prefs")
 
+const val DEFAULT_IDLE_TEARDOWN_SECONDS = 300
+const val MAX_IDLE_TEARDOWN_SECONDS = 604800
+
+/** Seconds take precedence; old minute values are converted without changing their duration. */
+internal fun resolveIdleTeardownSeconds(seconds: Int?, legacyMinutes: Int?): Int =
+    seconds?.coerceIn(0, MAX_IDLE_TEARDOWN_SECONDS)
+        ?: legacyMinutes?.coerceIn(0, MAX_IDLE_TEARDOWN_SECONDS / 60)?.times(60)
+        ?: DEFAULT_IDLE_TEARDOWN_SECONDS
+
 /** Persisted configuration for the LiteRT model's context and retention behavior. */
 data class LiteRtRuntimeSettings(
     val maxNumTokensOverride: Int? = null,
     val systemMessageCharLimit: Int = 500,
     val responseReservePercent: Int = 25,
     val toolEnableThresholdTokens: Int = 1280,
-    val idleTeardownMinutes: Int = 5,
+    val idleTeardownSeconds: Int = DEFAULT_IDLE_TEARDOWN_SECONDS,
     val toolBudgetPercent: Int = 50,
     val decoding: LiteRtDecodingSettings = LiteRtDecodingSettings(),
     val constrainedDecoding: Boolean = true,
@@ -243,7 +252,7 @@ class LocalRuntimePreferences(private val context: Context) {
                 responseReservePercent = values[responseReservePercentKey(runtime)] ?: 25,
                 toolEnableThresholdTokens = values[toolEnableThresholdTokensKey(runtime)] ?: 1280,
                 toolBudgetPercent = values[toolBudgetPercentKey(runtime)] ?: 50,
-                idleTeardownMinutes = values[idleTeardownMinutesKey(runtime)] ?: 5,
+                idleTeardownSeconds = resolveIdleTeardownSeconds(values[idleTeardownSecondsKey(runtime)], values[idleTeardownMinutesKey(runtime)]),
                 constrainedDecoding = values[constrainedDecodingKey(runtime)] ?: true,
                 speculativeDecoding = values[speculativeDecodingKey(runtime)] ?: false,
                 audioEnabled = values[audioEnabledKey(runtime)] ?: true,
@@ -269,7 +278,7 @@ class LocalRuntimePreferences(private val context: Context) {
         require(settings.responseReservePercent in 10..75)
         require(settings.toolEnableThresholdTokens in 0..32768)
         require(settings.toolBudgetPercent in 10..90)
-        require(settings.idleTeardownMinutes in 0..10080)
+        require(settings.idleTeardownSeconds in 0..MAX_IDLE_TEARDOWN_SECONDS)
         context.localRuntimeDataStore.edit { values ->
             if (settings.maxNumTokensOverride == null) {
                 values.remove(maxNumTokensOverrideKey(runtime))
@@ -280,7 +289,8 @@ class LocalRuntimePreferences(private val context: Context) {
             values[responseReservePercentKey(runtime)] = settings.responseReservePercent
             values[toolEnableThresholdTokensKey(runtime)] = settings.toolEnableThresholdTokens
             values[toolBudgetPercentKey(runtime)] = settings.toolBudgetPercent
-            values[idleTeardownMinutesKey(runtime)] = settings.idleTeardownMinutes
+            values[idleTeardownSecondsKey(runtime)] = settings.idleTeardownSeconds
+            values.remove(idleTeardownMinutesKey(runtime))
             values[constrainedDecodingKey(runtime)] = settings.constrainedDecoding
             values[speculativeDecodingKey(runtime)] = settings.speculativeDecoding
             values[audioEnabledKey(runtime)] = settings.audioEnabled
@@ -339,6 +349,9 @@ class LocalRuntimePreferences(private val context: Context) {
 
     private fun toolEnableThresholdTokensKey(runtime: LocalRuntime) =
         intPreferencesKey("tool_enable_threshold_tokens_${runtime.displayName}")
+
+    private fun idleTeardownSecondsKey(runtime: LocalRuntime) =
+        intPreferencesKey("idle_teardown_seconds_${runtime.displayName}")
 
     private fun idleTeardownMinutesKey(runtime: LocalRuntime) =
         intPreferencesKey("idle_teardown_minutes_${runtime.displayName}")

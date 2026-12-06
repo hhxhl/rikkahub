@@ -54,6 +54,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.CancellationException
+import me.rerere.locallm.DEFAULT_IDLE_TEARDOWN_SECONDS
 import java.util.concurrent.TimeUnit
 import me.rerere.locallm.LocalRuntime
 import me.rerere.locallm.LocalRuntimePreferences
@@ -537,7 +538,7 @@ class LiteRtRuntime(
     // CPU). Configurable per-runtime via [setIdleTeardownDelayMs]; pass 0 to disable.
 
     @Volatile
-    private var idleTeardownDelayMs: Long = TimeUnit.MINUTES.toMillis(5)
+    private var idleTeardownDelayMs: Long = TimeUnit.SECONDS.toMillis(DEFAULT_IDLE_TEARDOWN_SECONDS.toLong())
 
     @Volatile
     private var idleTeardownJob: kotlinx.coroutines.Job? = null
@@ -551,11 +552,11 @@ class LiteRtRuntime(
         // settings page was opened. Changes made via Apply are observed automatically.
         idleScope.launch {
             prefs.liteRtRuntimeSettingsFlow(LocalRuntime.LiteRT)
-                .map { it.idleTeardownMinutes }
+                .map { it.idleTeardownSeconds }
                 .distinctUntilChanged()
-                .collect { minutes ->
+                .collect { seconds ->
                     mutex.withLock {
-                        setIdleTeardownDelayMs(TimeUnit.MINUTES.toMillis(minutes.toLong()))
+                        setIdleTeardownDelayMs(TimeUnit.SECONDS.toMillis(seconds.toLong()))
                     }
                 }
         }
@@ -577,7 +578,7 @@ class LiteRtRuntime(
         val delay = idleTeardownDelayMs
         if (delay <= 0L || (loaded == null && preloaded == null)) return
         idleTeardownJob = idleScope.launch {
-            var waitMs = delay
+            var waitMs = 0L
             while (true) {
                 kotlinx.coroutines.delay(waitMs)
                 waitMs = mutex.withLock {

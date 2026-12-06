@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import me.rerere.locallm.LiteRtRuntimeSettings
+import me.rerere.locallm.DEFAULT_IDLE_TEARDOWN_SECONDS
+import me.rerere.locallm.MAX_IDLE_TEARDOWN_SECONDS
 import me.rerere.locallm.LiteRtDecodingSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -149,7 +151,7 @@ fun ProviderConfigureLiteRT(
     var speculativeDecoding by remember(runSettings) { mutableStateOf(runSettings?.speculativeDecoding ?: false) }
     var gpuUseIrModel by remember(runSettings) { mutableStateOf(runSettings?.gpuUseIrModel ?: false) }
     var constrainedDecoding by remember(runSettings) { mutableStateOf(runSettings?.constrainedDecoding ?: true) }
-    var idleMinutesField by remember(runSettings) { mutableStateOf((runSettings?.idleTeardownMinutes ?: 5).toString()) }
+    var idleSecondsField by remember(runSettings) { mutableStateOf((runSettings?.idleTeardownSeconds ?: DEFAULT_IDLE_TEARDOWN_SECONDS).toString()) }
     var repetitionField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.repetitionPenalty ?: 1.1f).toString()) }
     var presenceField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.presencePenalty ?: 0f).toString()) }
     var frequencyField by remember(runSettings) { mutableStateOf((runSettings?.decoding?.frequencyPenalty ?: 0f).toString()) }
@@ -360,10 +362,10 @@ fun ProviderConfigureLiteRT(
             HorizontalDivider()
             LiteRtNumericSettingRow(
                 title = "模型空闲释放时间",
-                description = "空闲达到该时间后释放模型与 KV Cache；0 表示不自动释放。",
-                value = idleMinutesField,
-                onValueChange = { idleMinutesField = it },
-                unit = "分钟",
+                description = "聊天模型与 Embedding 共用此时长，各自空闲达到该时间后释放模型及相关缓存；0 表示不自动释放。",
+                value = idleSecondsField,
+                onValueChange = { idleSecondsField = it },
+                unit = "秒",
                 enabled = !busy && runSettings != null,
             )
             HorizontalDivider()
@@ -451,9 +453,9 @@ fun ProviderConfigureLiteRT(
                         require(toolThreshold != null && toolThreshold in 0..32768) {
                             "工具启用阈值请输入 0–32768 Token（0 为取消固定阈值）"
                         }
-                        val idleMinutes = idleMinutesField.toIntOrNull()
-                        require(idleMinutes != null && idleMinutes in 0..10080) {
-                            "空闲释放时间请输入 0–10080 分钟（0 为不自动释放）"
+                        val idleSeconds = idleSecondsField.toIntOrNull()
+                        require(idleSeconds != null && idleSeconds in 0..MAX_IDLE_TEARDOWN_SECONDS) {
+                            "空闲释放时间请输入 0–$MAX_IDLE_TEARDOWN_SECONDS 秒（0 为不自动释放）"
                         }
                         val repetition = repetitionField.toFloatOrNull()
                         require(repetition != null && repetition.isFinite() && repetition >= 1f) {
@@ -486,7 +488,7 @@ fun ProviderConfigureLiteRT(
                                 gpuUseIrModel = gpuUseIrModel,
                                 audioEnabled = audioEnabled,
                                 visionEnabled = visionEnabled,
-                                idleTeardownMinutes = idleMinutes,
+                                idleTeardownSeconds = idleSeconds,
                                 decoding = LiteRtDecodingSettings(
                                     repetitionPenalty = repetition,
                                     presencePenalty = presence,
