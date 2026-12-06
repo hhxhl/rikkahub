@@ -326,7 +326,7 @@ fun ChatInput(
                             }
                         }
 
-                        if (onSwitchAssistant != null) {
+                        if (settings.displaySetting.showAssistantSwitcher && onSwitchAssistant != null) {
                             ActionIconButton(
                                 onClick = {
                                     focusManager.clearFocus(force = true)

@@ -106,6 +106,12 @@ fun SettingPreferencesGeneralPage(vm: SettingVM = koinViewModel()) {
             item {
                 CardGroup {
                     switchItem(
+                        checked = displaySetting.showAssistantSwitcher,
+                        onCheckedChange = { updateDisplaySetting(displaySetting.copy(showAssistantSwitcher = it)) },
+                        supportingContent = { Text(stringResource(R.string.setting_display_page_show_assistant_switcher_desc)) },
+                        headlineContent = { Text(stringResource(R.string.setting_display_page_show_assistant_switcher_title)) },
+                    )
+                    switchItem(
                         checked = displaySetting.showMessageJumper,
                         onCheckedChange = { updateDisplaySetting(displaySetting.copy(showMessageJumper = it)) },
                         supportingContent = { Text(stringResource(R.string.setting_display_page_show_message_jumper_desc)) },

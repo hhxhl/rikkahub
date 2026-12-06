@@ -689,6 +689,8 @@
   <string name="setting_display_page_show_datetime_in_message_title">在消息中显示日期和时间</string>
   <string name="setting_display_page_show_line_numbers_desc">在代码块中显示行号</string>
   <string name="setting_display_page_show_line_numbers_title">显示行号</string>
+  <string name="setting_display_page_show_assistant_switcher_title">显示切换助手</string>
+  <string name="setting_display_page_show_assistant_switcher_desc">在对话输入栏的＋按钮左侧显示切换助手按钮</string>
   <string name="setting_display_page_show_message_jumper_desc">在滚动聊天列表时，在右侧显示快速跳转按钮</string>
   <string name="setting_display_page_show_message_jumper_title">消息导航按钮</string>
   <string name="setting_display_page_show_model_name_desc">是否在聊天消息中显示模型名称</string>
