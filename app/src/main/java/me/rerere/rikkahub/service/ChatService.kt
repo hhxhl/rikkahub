@@ -67,6 +67,8 @@ import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.bindConfig
+import me.rerere.rikkahub.data.model.pruneKnowledgeReferences
+import me.rerere.rikkahub.data.knowledge.KnowledgeRepository
 import me.rerere.rikkahub.data.model.cancelInterruptedTools
 import me.rerere.rikkahub.data.model.deleteMessage
 import me.rerere.rikkahub.data.model.editMessage
@@ -137,6 +139,7 @@ class ChatService(
     private val folderRepository: FolderRepository,
     private val backgroundShellManager: BackgroundShellManager,
     private val draftStore: ChatDraftStore,
+    private val knowledgeRepository: KnowledgeRepository,
 ) {
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
     private class ReplyTarget(val history: List<UIMessage>, val nodeId: Uuid) {
@@ -173,7 +176,11 @@ class ChatService(
         override suspend fun prepareWrite(): (Conversation) -> Conversation {
             // 会话落库即视为开始，此时把助手的配置固定到会话上
             val settings = settingsStore.awaitLoaded()
-            return { it.bindConfig(settings).fillModelSnapshots(settings) }
+            val validLibraries = knowledgeRepository.validLibraryIdsOrNull()
+            return { conversation ->
+                val bound = conversation.bindConfig(settings)
+                (validLibraries?.let { bound.pruneKnowledgeReferences(it) } ?: bound).fillModelSnapshots(settings)
+            }
         }
 
         override suspend fun write(previous: Conversation?, current: Conversation) {
@@ -234,6 +241,18 @@ class ChatService(
     fun cleanup() = runCatching { sessionManager.cleanup() }
 
     init {
+        appScope.launch {
+            knowledgeRepository.cleanupRevision.collect { revision ->
+                if (revision == 0L) return@collect
+                try {
+                    pruneActiveKnowledgeReferences()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e("KnowledgeRepository", "Active conversation knowledge cleanup failed", e)
+                }
+            }
+        }
         appScope.launch {
             backgroundShellManager.noticeEvents.collect { event ->
                 when (event) {
@@ -400,11 +419,36 @@ class ChatService(
         ).updateCurrentMessages(assistant.presetMessages)
     }
 
+    /** Keep initialized sessions in sync with cleanup of persisted configurations. */
+    private suspend fun pruneActiveKnowledgeReferences() {
+        val candidates = sessionManager.snapshot().filter { it.isInitialized }.mapNotNull { session ->
+            val ids = session.state.value.config?.knowledgeBaseIds.orEmpty()
+            if (ids.isEmpty()) null else session to ids
+        }
+        if (candidates.isEmpty()) return
+        val valid = knowledgeRepository.validLibraryIds()
+        for ((session, ids) in candidates) {
+            val invalid = ids - valid
+            if (invalid.isEmpty()) continue
+            session.updateMetadata(
+                transform = { latest ->
+                    val config = latest.config
+                    val selected = config?.knowledgeBaseIds
+                    if (config == null || selected == null || selected.none { it in invalid }) latest
+                    else latest.copy(config = config.copy(knowledgeBaseIds = selected - invalid))
+                },
+                persist = conversationRepo::updateConversationConfig,
+            )
+        }
+    }
+
     // 引入会话配置之前创建的会话没有固定配置，加载时按助手当前的值补上，之后不再随助手变化。
     private suspend fun loadConversation(conversationId: Uuid): Conversation? {
         val conversation = conversationRepo.getConversationById(conversationId) ?: return null
         // settingsFlow 在启动初期还是占位值，固定配置必须基于真实设置
-        val bound = conversation.bindConfig(settingsStore.awaitLoaded())
+        val configured = conversation.bindConfig(settingsStore.awaitLoaded())
+        val bound = if (configured.config?.knowledgeBaseIds.isNullOrEmpty()) configured
+        else knowledgeRepository.validLibraryIdsOrNull()?.let { configured.pruneKnowledgeReferences(it) } ?: configured
         if (bound !== conversation) conversationRepo.updateConversationConfig(bound)
         return bound
     }
@@ -1336,7 +1380,10 @@ class ChatService(
             val conversation = session.state.value
             val stored = settings.getStoredAssistantOf(conversation)
             val previous = settings.getAssistantOf(conversation)
-            val updated = update(previous)
+            val updated = update(previous).let { requested ->
+                if (requested.knowledgeBaseIds.isEmpty()) requested
+                else knowledgeRepository.validLibraryIdsOrNull()?.let { requested.pruneKnowledgeReferences(it) } ?: requested
+            }
             val assistant = updated.withoutConversationFields(conversation, stored)
             session.updateMetadata(
                 transform = { it.withAssistantUpdate(updated, settings) },

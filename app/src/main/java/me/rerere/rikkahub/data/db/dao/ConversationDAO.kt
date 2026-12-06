@@ -135,6 +135,12 @@ interface ConversationDAO {
         workspaceCwd: String,
     )
 
+    @Query("SELECT id, config FROM conversationentity WHERE config LIKE '%knowledgeBaseIds%'")
+    suspend fun getKnowledgeConfigRows(): List<ConversationConfigRow>
+
+    @Query("UPDATE conversationentity SET config = :config WHERE id = :id AND config = :previous")
+    suspend fun updateConfigIfUnchanged(id: String, previous: String, config: String): Int
+
     @Query("UPDATE conversationentity SET folder_id = '' WHERE folder_id = :folderId")
     suspend fun clearFolder(folderId: String)
 
@@ -153,6 +159,8 @@ interface ConversationDAO {
     )
     suspend fun getConversationCountPerDay(startMillis: Long): List<ConversationDayCount>
 }
+
+data class ConversationConfigRow(val id: String, val config: String)
 
 data class ConversationDayCount(val day: String, val count: Int)
 

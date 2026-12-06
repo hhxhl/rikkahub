@@ -120,6 +120,32 @@ class ConversationConfigTest {
     }
 
     @Test
+    fun `knowledge cleanup preserves valid ids and unrelated fields`() {
+        val owner = assistant.copy(knowledgeBaseIds = setOf("valid", "deleted"))
+        val prunedOwner = owner.pruneKnowledgeReferences(setOf("valid", "other"))
+        assertEquals(owner.copy(knowledgeBaseIds = setOf("valid")), prunedOwner)
+        assertSame(prunedOwner, prunedOwner.pruneKnowledgeReferences(setOf("valid")))
+
+        val bound = conversation(owner).bindConfig(settings(owner))
+        val pruned = bound.pruneKnowledgeReferences(setOf("valid"))
+        assertEquals(bound.copy(config = bound.config?.copy(knowledgeBaseIds = setOf("valid"))), pruned)
+        assertSame(pruned, pruned.pruneKnowledgeReferences(setOf("valid")))
+    }
+
+    @Test
+    fun `knowledge cleanup preserves explicit disable and legacy inheritance`() {
+        val owner = assistant.copy(knowledgeBaseIds = setOf("deleted"))
+        val bound = conversation(owner).bindConfig(settings(owner))
+        val disabled = bound.pruneKnowledgeReferences(emptySet())
+        assertEquals(emptySet<String>(), disabled.config?.knowledgeBaseIds)
+        assertEquals(emptySet<String>(), settings(owner.copy(knowledgeBaseIds = setOf("new"))).getAssistantOf(disabled).knowledgeBaseIds)
+        val legacy = bound.copy(config = bound.config?.copy(knowledgeBaseIds = null))
+        assertSame(legacy, legacy.pruneKnowledgeReferences(emptySet()))
+        val draft = conversation(owner)
+        assertSame(draft, draft.pruneKnowledgeReferences(emptySet()))
+    }
+
+    @Test
     fun `binding resolves the global default model`() {
         val assistant = assistant.copy(chatModelId = null)
 

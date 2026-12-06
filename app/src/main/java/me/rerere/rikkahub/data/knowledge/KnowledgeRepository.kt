@@ -1,6 +1,9 @@
 package me.rerere.rikkahub.data.knowledge
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import me.rerere.rikkahub.AppScope
 import kotlinx.coroutines.flow.combine
@@ -23,14 +26,19 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.CancellationException
 import android.util.Log
 import me.rerere.rikkahub.data.model.KnowledgeTask
+import me.rerere.rikkahub.data.model.pruneKnowledgeReferences
+import me.rerere.rikkahub.data.repository.ConversationRepository
 
 class KnowledgeRepository(
     private val store: KnowledgeStore,
     private val settings: SettingsStore,
     private val prefs: LocalRuntimePreferences,
     private val runtime: LiteRtEmbeddingRuntime,
+    private val conversations: ConversationRepository,
 ) {
     private val mutations = Mutex()
+    private val _cleanupRevision = MutableStateFlow(0L)
+    val cleanupRevision = _cleanupRevision.asStateFlow()
     private data class ModelFile(val path: String, val identity: String, val gemma: Boolean, val backend: EmbeddingBackend)
     private fun selectedModel(config: Settings, enabledOnly: Boolean = true) =
         config.providers.filterIsInstance<ProviderSetting.LiteRtLocal>()
@@ -61,8 +69,44 @@ class KnowledgeRepository(
         return ModelFile(file.path, "$version:${file.path}:${file.length()}:${file.lastModified()}", gemma, EmbeddingBackend.fromStored(accelerators[model.modelId]))
     }
 
+    suspend fun validLibraryIds(): Set<String> = store.libraries().mapTo(HashSet()) { it.id }
+
+    /** A failed database read is not evidence that any library was deleted. */
+    suspend fun validLibraryIdsOrNull(): Set<String>? = try {
+        validLibraryIds()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("KnowledgeRepository", "Unable to validate knowledge references; preserving configuration", e)
+        null
+    }
+
     private suspend fun existingLibraryIds(ids: Set<String>): Set<String> =
-        if (ids.isEmpty()) emptySet() else store.libraries().map { it.id }.toSet().intersect(ids)
+        if (ids.isEmpty()) emptySet() else validLibraryIds().intersect(ids)
+
+    // The library database is authoritative. Never prune from an unavailable/failed read.
+    // Serialize with library creation/deletion so a newly created library is not mistaken for an orphan.
+    private suspend fun pruneAssociationsLocked(reason: String) {
+        val valid = validLibraryIds()
+        try {
+            var removed = 0
+            if (settings.awaitLoaded().assistants.any { assistant -> assistant.knowledgeBaseIds.any { it !in valid } }) {
+                settings.update { current ->
+                    val updated = current.assistants.map { assistant ->
+                        val pruned = assistant.pruneKnowledgeReferences(valid)
+                        removed += assistant.knowledgeBaseIds.size - pruned.knowledgeBaseIds.size
+                        pruned
+                    }
+                    if (updated == current.assistants) current else current.copy(assistants = updated)
+                }
+            }
+            val conversationCount = conversations.pruneKnowledgeReferences(valid)
+            Log.i("KnowledgeRepository", "stage=cleanup reason=$reason validLibraryIds=$valid removedAssistantRefs=$removed updatedConversations=$conversationCount")
+        } finally {
+            // Active sessions own their in-memory configuration; notify even if persistence failed.
+            _cleanupRevision.value += 1
+        }
+    }
 
     fun preloadForChat(scope: AppScope, libraryIds: Set<String>, isCurrent: () -> Boolean = { true }, conversationId: String? = null) {
         scope.launch(Dispatchers.IO) {
@@ -104,6 +148,13 @@ class KnowledgeRepository(
 
     suspend fun observeSelection() = withContext(Dispatchers.IO) {
         migrateBackend(settings.awaitLoaded())
+        try {
+            mutations.withLock { pruneAssociationsLocked("startup") }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("KnowledgeRepository", "Knowledge association startup cleanup failed", e)
+        }
         combine(
             settings.settingsFlow.filter { !it.init },
             prefs.installedModelsFlow(LocalRuntime.LiteRT),
@@ -196,7 +247,13 @@ class KnowledgeRepository(
     suspend fun documents(library: String) = store.documents(library)
     suspend fun original(document: String) = store.original(document)
     suspend fun saveLibrary(id: String, name: String) = mutations.withLock { store.saveLibrary(id, name) }
-    suspend fun deleteLibrary(id: String) = mutations.withLock { store.deleteLibrary(id) }
+    suspend fun deleteLibrary(id: String) = mutations.withLock {
+        // Complete reference cleanup even if the management page is closed after deletion.
+        withContext(Dispatchers.IO + NonCancellable) {
+            store.deleteLibrary(id)
+            pruneAssociationsLocked("library-deleted")
+        }
+    }
 
     suspend fun delete(document: String) = mutations.withLock { store.delete(document) }
 }

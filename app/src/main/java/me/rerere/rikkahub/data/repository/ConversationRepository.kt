@@ -23,6 +23,8 @@ import me.rerere.rikkahub.data.db.fts.MessageFtsManager
 import me.rerere.rikkahub.data.db.fts.MessageSearchSort
 import me.rerere.rikkahub.data.files.FilesManager
 import me.rerere.rikkahub.data.model.Conversation
+import me.rerere.rikkahub.data.model.ConversationConfig
+import me.rerere.rikkahub.data.model.pruneKnowledgeReferences
 import me.rerere.rikkahub.data.model.MessageNode
 import me.rerere.rikkahub.utils.JsonInstant
 import java.time.Instant
@@ -449,6 +451,25 @@ class ConversationRepository(
 
     suspend fun updateConversationAssistant(conversationId: Uuid, assistantId: Uuid) {
         conversationDAO.updateAssistantId(conversationId.toString(), assistantId.toString())
+    }
+
+    /** Prune persisted knowledge associations without loading or rewriting message history. */
+    suspend fun pruneKnowledgeReferences(validIds: Set<String>): Int = database.withTransaction {
+        var changed = 0
+        for (row in conversationDAO.getKnowledgeConfigRows()) {
+            val config = try {
+                JsonInstant.decodeFromString<ConversationConfig>(row.config)
+            } catch (e: IllegalArgumentException) {
+                // Do not overwrite an unreadable configuration.
+                android.util.Log.w("KnowledgeRepository", "Skipping unreadable conversation config id=${row.id}", e)
+                continue
+            }
+            val pruned = config.pruneKnowledgeReferences(validIds)
+            if (pruned !== config) {
+                changed += conversationDAO.updateConfigIfUnchanged(row.id, row.config, JsonInstant.encodeToString(pruned))
+            }
+        }
+        changed
     }
 
     /**

@@ -30,6 +30,24 @@ data class ConversationConfig(
     val knowledgeBaseIds: Set<String>? = null,
 )
 
+/** Filter only invalid knowledge references; preserve null (legacy inheritance) and explicit empty sets. */
+internal fun Assistant.pruneKnowledgeReferences(validIds: Set<String>): Assistant {
+    val retained = knowledgeBaseIds.intersect(validIds)
+    return if (retained == knowledgeBaseIds) this else copy(knowledgeBaseIds = retained)
+}
+
+internal fun ConversationConfig.pruneKnowledgeReferences(validIds: Set<String>): ConversationConfig {
+    val ids = knowledgeBaseIds ?: return this
+    val retained = ids.intersect(validIds)
+    return if (retained == ids) this else copy(knowledgeBaseIds = retained)
+}
+
+internal fun Conversation.pruneKnowledgeReferences(validIds: Set<String>): Conversation {
+    val old = config ?: return this
+    val pruned = old.pruneKnowledgeReferences(validIds)
+    return if (pruned === old) this else copy(config = pruned)
+}
+
 // 内置搜索是模型的开关，不在助手上，由调用方另行填入
 private fun Assistant.toConversationConfig() = ConversationConfig(
     chatModelId = chatModelId,
