@@ -599,6 +599,7 @@ private fun ChatPageContent(
                     if (selected.id != assistant.id) switchAssistant(selected)
                 },
                 onDismiss = { showAssistantPicker = false },
+                compact = true,
             )
         }
 
