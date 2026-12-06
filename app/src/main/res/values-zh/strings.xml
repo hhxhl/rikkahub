@@ -2013,4 +2013,5 @@ mDNS 地址：使用 .local 主机名，同一网络中的其他设备可通过�
   <string name="extension_selector_tab_knowledge">知识库</string>
   <string name="extension_selector_knowledge_empty">暂无知识库，请先创建。</string>
   <string name="extension_selector_manage_knowledge">管理知识库</string>
+  <string name="chat_switch_assistant">切换助手</string>
 </resources>

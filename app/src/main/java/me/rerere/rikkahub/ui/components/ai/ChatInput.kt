@@ -89,6 +89,7 @@ import me.rerere.ai.ui.UIMessagePart
 import me.rerere.asr.ASRStatus
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Add01
+import me.rerere.hugeicons.stroke.LookTop
 import me.rerere.hugeicons.stroke.ArrowUp02
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.ComputerTerminal01
@@ -147,6 +148,7 @@ fun ChatInput(
     onStartVoiceMode: (() -> Unit)? = null,
     voiceState: VoiceSessionState = VoiceSessionState(),
     onStopVoiceMode: () -> Unit = {},
+    onSwitchAssistant: (() -> Unit)? = null,
 ) {
     val toaster = LocalToaster.current
     val containerColor = MaterialTheme.colorScheme.surfaceContainerLow
@@ -320,6 +322,21 @@ fun ChatInput(
                                 BackgroundTasksButton(
                                     running = runningBackgroundTasks,
                                     onClick = onShowBackgroundTasks,
+                                )
+                            }
+                        }
+
+                        if (onSwitchAssistant != null) {
+                            ActionIconButton(
+                                onClick = {
+                                    focusManager.clearFocus(force = true)
+                                    keyboardController?.hide()
+                                    onSwitchAssistant()
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = HugeIcons.LookTop,
+                                    contentDescription = stringResource(R.string.chat_switch_assistant),
                                 )
                             }
                         }

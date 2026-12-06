@@ -89,6 +89,7 @@ import me.rerere.rikkahub.data.repository.WorkspaceRepository
 import me.rerere.rikkahub.service.BackgroundShellStatus
 import me.rerere.rikkahub.service.ChatError
 import me.rerere.rikkahub.service.SessionActivity
+import me.rerere.rikkahub.ui.components.ai.AssistantPickerSheet
 import me.rerere.rikkahub.ui.components.ai.BackgroundTasksSheet
 import me.rerere.rikkahub.ui.components.ai.ChatAttachmentPickerActions
 import me.rerere.rikkahub.ui.components.ai.ChatInput
@@ -352,6 +353,8 @@ private fun ChatPageContent(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     val hazeState = rememberHazeState()
     var showFilesSheet by remember { mutableStateOf(false) }
+    var showAssistantPicker by remember { mutableStateOf(false) }
+    val switchAssistant = rememberChatAssistantSwitcher(vm, navController)
     val attachmentPickerActions = rememberChatAttachmentPickerActions(
         inputState = inputState,
         setting = setting,
@@ -488,6 +491,9 @@ private fun ChatPageContent(
                     },
                     onUpdateChatModel = vm::setChatModel,
                     onUpdateAssistant = vm::updateAssistant,
+                    onSwitchAssistant = {
+                        showAssistantPicker = true
+                    },
                     onMoreClick = {
                         showFilesSheet = true
                     },
@@ -583,6 +589,18 @@ private fun ChatPageContent(
             onDismiss = { showDeleteConfirm = false },
             text = { Text(stringResource(R.string.chat_page_delete_conversation_confirm)) },
         )
+
+        if (showAssistantPicker) {
+            AssistantPickerSheet(
+                settings = setting,
+                currentAssistant = assistant,
+                onAssistantSelected = { selected ->
+                    showAssistantPicker = false
+                    if (selected.id != assistant.id) switchAssistant(selected)
+                },
+                onDismiss = { showAssistantPicker = false },
+            )
+        }
 
         if (showFilesSheet) {
             ChatFilesPickerSheet(

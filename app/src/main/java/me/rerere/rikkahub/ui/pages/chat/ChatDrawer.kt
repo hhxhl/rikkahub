@@ -102,6 +102,29 @@ import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import kotlin.uuid.Uuid
 
+/** Shared navigation behavior for the drawer and chat-input assistant picker. */
+@Composable
+internal fun rememberChatAssistantSwitcher(vm: ChatVM, navController: Navigator): (Assistant) -> Unit {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val repo = koinInject<ConversationRepository>()
+    return { assistant ->
+        val updateJob = vm.updateSettings { it.copy(assistantId = assistant.id) }
+        scope.launch {
+            updateJob.join()
+            val id = if (context.readBooleanPreference("create_new_conversation_on_start", true)) {
+                Uuid.random()
+            } else {
+                repo.getConversationsOfAssistant(assistant.id)
+                    .first()
+                    .firstOrNull()
+                    ?.id ?: Uuid.random()
+            }
+            navigateToChatPage(navigator = navController, chatId = id)
+        }
+    }
+}
+
 @Composable
 fun ChatDrawerContent(
     navController: Navigator,
@@ -112,7 +135,7 @@ fun ChatDrawerContent(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val toaster = LocalToaster.current
-    val repo = koinInject<ConversationRepository>()
+    val switchAssistant = rememberChatAssistantSwitcher(vm, navController)
 
     val activity = context as ComponentActivity
     val drawerVm: ChatDrawerVM = koinViewModel(viewModelStoreOwner = activity)
@@ -354,21 +377,7 @@ fun ChatDrawerContent(
             // 助手选择器
             AssistantPicker(
                 settings = settings,
-                onSelectAssistant = { assistant ->
-                    val updateJob = vm.updateSettings { it.copy(assistantId = assistant.id) }
-                    scope.launch {
-                        updateJob.join()
-                        val id = if (context.readBooleanPreference("create_new_conversation_on_start", true)) {
-                            Uuid.random()
-                        } else {
-                            repo.getConversationsOfAssistant(assistant.id)
-                                .first()
-                                .firstOrNull()
-                                ?.id ?: Uuid.random()
-                        }
-                        navigateToChatPage(navigator = navController, chatId = id)
-                    }
-                },
+                onSelectAssistant = switchAssistant,
                 modifier = Modifier.fillMaxWidth(),
                 onClickSetting = {
                     val currentAssistantId = settings.assistantId

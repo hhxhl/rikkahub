@@ -2011,4 +2011,5 @@
   <string name="extension_selector_tab_knowledge">Knowledge</string>
   <string name="extension_selector_knowledge_empty">No knowledge libraries yet.</string>
   <string name="extension_selector_manage_knowledge">Manage knowledge libraries</string>
+  <string name="chat_switch_assistant">Switch assistant</string>
 </resources>
