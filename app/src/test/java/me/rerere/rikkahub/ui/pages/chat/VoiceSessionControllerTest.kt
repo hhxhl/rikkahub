@@ -96,6 +96,19 @@ class VoiceSessionControllerTest {
         fun close() { voice.stop(); scope.cancel() }
     }
 
+    @Test fun `stop and join releases recorder before switching voice sessions`() = runBlocking<Unit> {
+        val rig = Rig()
+        try {
+            rig.start()
+            val recorder = rig.recorder()
+            rig.voice.stopAndJoin()
+            assertTrue(recorder.disposed)
+            assertEquals(VoicePhase.Off, rig.voice.state.value.phase)
+        } finally {
+            rig.close()
+        }
+    }
+
     @Test fun `reusable ASR keeps one controller across turns and disposes only on exit`() = runBlocking<Unit> {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val recognizer = FakeReusableAsr()

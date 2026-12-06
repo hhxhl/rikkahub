@@ -20,6 +20,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -90,6 +91,8 @@ class ChatVM(
 
     // 草稿恢复完成前不保存，否则空输入框会覆盖掉磁盘上的草稿；值为是否恢复出了草稿
     private val draftRestored = CompletableDeferred<Boolean>()
+    private val _conversationReady = MutableStateFlow(false)
+    val conversationReady: StateFlow<Boolean> = _conversationReady
     private var savedDraft = ChatDraft()
     private var incomingContentHandled = false
 
@@ -125,6 +128,7 @@ class ChatVM(
     @OptIn(FlowPreview::class)
     private fun launchDraftSync() = viewModelScope.launch {
         chatService.initializeConversation(_conversationId)
+        _conversationReady.value = true
         draftRestored.complete(restoreDraft())
         launch {
             chatService.conversationDeletedFlow.collect { id ->

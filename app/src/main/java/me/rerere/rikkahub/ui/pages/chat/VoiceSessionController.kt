@@ -255,4 +255,11 @@ class VoiceSessionController(
         job?.cancel()
         mutableState.value = VoiceSessionState()
     }
+
+    /** Await microphone, audio focus and TTS cleanup before starting another session. */
+    suspend fun stopAndJoin() {
+        val previous = job
+        stop()
+        previous?.join()
+    }
 }

@@ -4,7 +4,10 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.navigation3.runtime.NavKey
 import me.rerere.rikkahub.Screen
 
-class Navigator(private val backStack: MutableList<NavKey>) {
+class Navigator(
+    private val backStack: MutableList<NavKey>,
+    private val onVoiceChatRequested: (String?) -> Unit = {},
+) {
     fun navigate(screen: Screen, builder: NavigateOptionsBuilder.() -> Unit = {}) {
         val options = NavigateOptionsBuilder().apply(builder)
 
@@ -25,7 +28,9 @@ class Navigator(private val backStack: MutableList<NavKey>) {
         backStack.add(screen)
     }
 
-    fun clearAndNavigate(screen: Screen) {
+    fun clearAndNavigate(screen: Screen, startVoiceMode: Boolean = false) {
+        // Keep the request transient and tied to the destination, not a persistent route flag.
+        onVoiceChatRequested(if (startVoiceMode && screen is Screen.Chat) screen.id else null)
         backStack.clear()
         backStack.add(screen)
     }

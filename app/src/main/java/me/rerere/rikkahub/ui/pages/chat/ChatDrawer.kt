@@ -120,7 +120,13 @@ internal fun rememberChatAssistantSwitcher(vm: ChatVM, navController: Navigator)
                     .firstOrNull()
                     ?.id ?: Uuid.random()
             }
-            navigateToChatPage(navigator = navController, chatId = id)
+            // Preserve an explicitly active voice session, but never carry an error/off state.
+            val resumeVoice = vm.voiceSession.state.value.isActive
+            if (resumeVoice) {
+                // The old recorder/TTS must finish releasing audio resources before navigation.
+                vm.voiceSession.stopAndJoin()
+            }
+            navigateToChatPage(navigator = navController, chatId = id, startVoiceMode = resumeVoice)
         }
     }
 }

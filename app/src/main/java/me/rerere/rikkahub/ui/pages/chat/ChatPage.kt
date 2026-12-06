@@ -82,6 +82,7 @@ import me.rerere.rikkahub.data.datastore.ChatScrollMode
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
 import me.rerere.rikkahub.data.datastore.getSelectedASRProvider
+import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.getStoredAssistantOf
@@ -133,6 +134,7 @@ fun ChatPage(
 
     val setting by vm.settings.collectAsStateWithLifecycle()
     val conversation by vm.conversation.collectAsStateWithLifecycle()
+    val conversationReady by vm.conversationReady.collectAsStateWithLifecycle()
     val loadingJob by vm.conversationJob.collectAsStateWithLifecycle()
     val processingStatus by vm.processingStatus.collectAsStateWithLifecycle()
     val currentChatModel by vm.currentChatModel.collectAsStateWithLifecycle()
@@ -211,20 +213,19 @@ fun ChatPage(
             knowledgeRepository.preloadForChat(embeddingScope, assistant.knowledgeBaseIds, isCurrent, conversationId = id.toString())
         }
     }
-    LaunchedEffect(assistantVoiceRequested, setting.init, currentChatModel, lifecycleState) {
+    val expectedVoiceModel = setting.getChatModelOf(conversation)
+    LaunchedEffect(assistantVoiceRequested, setting.init, conversationReady, currentChatModel, expectedVoiceModel, lifecycleState) {
         // A warm assistant launch may arrive while the previous chat Activity is still
         // stopped/paused. Keep the one-shot request until this page is resumed so
         // microphone capture is not started prematurely in the background.
         if (assistantVoiceRequested &&
             lifecycleState.isAtLeast(Lifecycle.State.RESUMED) &&
-            !setting.init && currentChatModel != null
+            !setting.init && conversationReady && currentChatModel?.id == expectedVoiceModel?.id
         ) {
             // Consume the request even when ASR is unavailable, so navigating back here
             // never unexpectedly launches voice mode again.
             onAssistantVoiceRequestHandled()
-            if (setting.getSelectedASRProvider()?.supportsServerVadVoiceMode == true &&
-                vm.voiceSession.state.value.phase == VoicePhase.Off
-            ) {
+            if (vm.voiceSession.state.value.phase == VoicePhase.Off) {
                 startVoiceMode()
             }
         }
