@@ -141,6 +141,75 @@ class ModelInstallTest {
         )
     }
 
+    @Test fun `remove owned LiteRT model removes every version of only its native caches`() {
+        val root = tempFolder.newFolder("local-models")
+        val dir = File(root, "litert").apply { mkdir() }
+        val model = File(dir, "model.v1.litertlm").apply { writeText("model") }
+        val caches = listOf(
+            "_1795595043_486539264_mldrift_weight_cache.bin",
+            "_1795595043_486539264_mldrift_program_cache.bin",
+            "_1795595043_486539264.xnnpack_cache",
+            "_1795595043_486539264.text_encoder.xnnpack_cache",
+            "_1794747235_613722264.static_audio_encoder.xnnpack_cache",
+        ).map { File(dir, model.name + it).apply { writeText("cache") } }
+        val keep = listOf(
+            "model.v1.litertlm.partial",
+            "model.v1.litertlm_1795595043_486539264_unknown.bin",
+            "model.v10.litertlm_1795595043_486539264_mldrift_weight_cache.bin",
+            "model.v1.litertlm_extra_1795595043_486539264.xnnpack_cache",
+            "another.litertlm",
+        ).map { File(dir, it).apply { writeText("keep") } }
+        ModelInstall.removeOwnedLiteRtModel(root, model)
+        assertFalse(model.exists())
+        assertTrue(caches.none { it.exists() })
+        assertTrue(keep.all { it.exists() })
+    }
+
+    @Test fun `removing missing model still clears caches but external model is untouched`() {
+        val root = tempFolder.newFolder("local-models")
+        val dir = File(root, "litert").apply { mkdir() }
+        val missing = File(dir, "missing.litertlm")
+        val stale = File(dir, "missing.litertlm_123_456.xnnpack_cache").apply { writeText("cache") }
+        val outside = tempFolder.newFolder("external")
+        val externalModel = File(outside, "missing.litertlm").apply { writeText("model") }
+        val externalCache = File(outside, "missing.litertlm_123_456.xnnpack_cache").apply { writeText("cache") }
+        ModelInstall.removeOwnedLiteRtModel(root, missing)
+        ModelInstall.removeOwnedLiteRtModel(root, externalModel)
+        assertFalse(stale.exists())
+        assertTrue(externalModel.exists())
+        assertTrue(externalCache.exists())
+    }
+
+    @Test fun `publishing LiteRT model clears old cache on reinstall and replacement`() {
+        val dir = tempFolder.newFolder("litert")
+        val target = File(dir, "model.litertlm")
+        val partial = File(dir, "model.litertlm.partial")
+        val cache = File(dir, "model.litertlm_123_456_mldrift_weight_cache.bin")
+        val unrelated = File(dir, "other.litertlm_123_456.xnnpack_cache").apply { writeText("keep") }
+        cache.writeText("old")
+        partial.writeText("first")
+        ModelInstall.publishModelFile(partial, target, replaceExisting = false)
+        assertEquals("first", target.readText())
+        assertFalse(cache.exists())
+        cache.writeText("old again")
+        partial.writeText("second")
+        ModelInstall.publishModelFile(partial, target)
+        assertEquals("second", target.readText())
+        assertFalse(cache.exists())
+        assertTrue(unrelated.exists())
+    }
+
+    @Test fun `rejected duplicate import keeps existing file and cache`() {
+        val dir = tempFolder.newFolder("litert")
+        val target = File(dir, "model.litertlm").apply { writeText("original") }
+        val partial = File(dir, "model.litertlm.partial").apply { writeText("new") }
+        val cache = File(dir, "model.litertlm_123_456.xnnpack_cache").apply { writeText("cache") }
+        val result = runCatching { ModelInstall.publishModelFile(partial, target, replaceExisting = false) }
+        assertTrue(result.isFailure)
+        assertEquals("original", target.readText())
+        assertTrue(cache.exists())
+    }
+
     // normalizeHuggingFaceUrl ---------------------------------------------------
 
     @Test fun `normalizeHuggingFaceUrl transforms blob-main to resolve-main`() {

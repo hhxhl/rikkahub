@@ -1876,7 +1876,10 @@ class LiteRtRuntime(
     /**
      * Tear down the currently loaded engine + conversation, if any.
      */
-    suspend fun closeIfLoaded() = generationMutex.withLock {
+    suspend fun closeIfLoaded() = closeIfLoaded {}
+
+    /** Run a disk mutation while generation and engine initialization remain excluded. */
+    suspend fun closeIfLoaded(afterClose: suspend () -> Unit) = generationMutex.withLock {
         mutex.withLock {
             requireSafeEngineLocked()
             idleTeardownJob?.cancel()
@@ -1887,6 +1890,7 @@ class LiteRtRuntime(
             loaded = null
             preloaded = null
             publishBackendStatus()
+            afterClose()
         }
     }
 

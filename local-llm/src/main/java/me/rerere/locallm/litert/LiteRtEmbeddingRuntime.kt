@@ -163,12 +163,16 @@ class LiteRtEmbeddingRuntime(
         }
     }
 
-    suspend fun unload() = withContext(Dispatchers.Default + NonCancellable) {
+    suspend fun unload() = unload {}
+
+    /** Run a disk mutation before another embedding request can initialize an engine. */
+    suspend fun unload(afterClose: suspend () -> Unit) = withContext(Dispatchers.Default + NonCancellable) {
         mutex.withLock {
             idleJob?.cancel()
             idleJob = null
             idleEpoch++
             disposeLocked()
+            afterClose()
         }
     }
 

@@ -93,6 +93,70 @@ object ModelInstall {
         File(context.filesDir, LOCAL_MODELS_DIRNAME).apply { mkdirs() }
 
     /**
+     * LiteRT puts versioned native caches beside installed model files. Match the full
+     * basename, timestamp, size and known cache suffix; never remove another model,
+     * partial download, or an arbitrary file that merely shares a name prefix.
+     */
+    private fun deleteLiteRtCaches(model: File) {
+        if (!model.name.endsWith(".litertlm", ignoreCase = true)) return
+        val parent = model.parentFile?.canonicalFile ?: return
+        if (!parent.exists()) return
+        val pattern = Regex(
+            Regex.escape(model.name) +
+                """_\d+_\d+(?:_mldrift_(?:weight|program)_cache\.bin|(?:\.[A-Za-z0-9_-]+)*\.xnnpack_cache)"""
+        )
+        val files = parent.listFiles() ?: throw java.io.IOException("Cannot list model directory: $parent")
+        for (cache in files) {
+            if (!pattern.matches(cache.name) || !cache.isFile || cache.canonicalFile != cache) continue
+            if (!cache.delete() && cache.exists()) {
+                throw java.io.IOException("Cannot delete model cache: $cache")
+            }
+        }
+    }
+
+    /**
+     * Remove an app-owned LiteRT model and all versions of its caches, even when
+     * the model itself is already missing. Externally referenced files are left alone.
+     * The caller must hold the corresponding runtime's teardown lock.
+     */
+    @Synchronized
+    fun removeOwnedLiteRtModel(ownedRoot: File, model: File) {
+        val root = ownedRoot.canonicalFile
+        val dir = File(root, "litert").canonicalFile
+        if (dir.parentFile != root || model.parentFile?.canonicalFile != dir ||
+            !model.name.endsWith(".litertlm", ignoreCase = true)
+        ) return
+        val owned = File(dir, model.name)
+        if (owned.canonicalFile != owned) return
+        if (owned.exists() && !owned.isFile) throw java.io.IOException("Not a model file: $owned")
+        // Keep the model and its registration usable if a cache cannot be removed.
+        deleteLiteRtCaches(owned)
+        if (owned.exists() && !owned.delete()) {
+            throw java.io.IOException("Cannot delete model: $owned")
+        }
+    }
+
+    /**
+     * Publish a validated temporary file. Clear stale caches only for this basename,
+     * including a reinstall after an older release deleted the original model.
+     * A same-directory rename replaces the old file atomically on Android/Linux.
+     * Callers that permit replacement must first release the corresponding runtime.
+     */
+    @Synchronized
+    fun publishModelFile(partial: File, target: File, replaceExisting: Boolean = true) {
+        require(partial.parentFile?.canonicalFile == target.parentFile?.canonicalFile) {
+            "Model installation requires a same-directory rename"
+        }
+        if (!replaceExisting && target.exists()) {
+            throw java.io.IOException("Model file already exists: $target")
+        }
+        deleteLiteRtCaches(target)
+        if (!partial.renameTo(target)) {
+            throw java.io.IOException("Cannot save model file: $target")
+        }
+    }
+
+    /**
      * Returns true if the first [count] bytes of [buf] look like an HTML document.
      * Used to abort downloads that succeeded HTTP-wise but returned an error page.
      */
@@ -345,16 +409,12 @@ object ModelInstall {
                 return@flow
             }
 
-            if (target.exists()) target.delete()
-            val renamed = partial.renameTo(target)
-            if (!renamed) {
-                // renameTo() returns false silently on cross-partition moves or permission errors.
-                Log.e(TAG, "Rename failed: ${partial.absolutePath} -> ${target.absolutePath}")
+            try {
+                publishModelFile(partial, target)
+            } catch (e: java.io.IOException) {
+                Log.e(TAG, "Model installation failed: ${target.absolutePath}", e)
                 runCatching { partial.delete() }
-                emit(Progress.Failed(IllegalStateException(
-                    "Failed to move downloaded file to its final location: ${target.absolutePath}. " +
-                    "Check available storage and permissions."
-                )))
+                emit(Progress.Failed(e))
                 return@flow
             }
             Log.i(TAG, "Download complete: ${target.absolutePath}")
@@ -456,14 +516,12 @@ object ModelInstall {
             return@flow
         }
 
-        if (target.exists()) target.delete()
-        val renamed = partial.renameTo(target)
-        if (!renamed) {
-            Log.e(TAG, "Rename failed: ${partial.absolutePath} -> ${target.absolutePath}")
+        try {
+            publishModelFile(partial, target)
+        } catch (e: java.io.IOException) {
+            Log.e(TAG, "Model import failed: ${target.absolutePath}", e)
             runCatching { partial.delete() }
-            emit(Progress.Failed(IllegalStateException(
-                "Failed to move the imported file to its final location: ${target.absolutePath}."
-            )))
+            emit(Progress.Failed(e))
             return@flow
         }
         Log.i(TAG, "Import complete: ${target.absolutePath}")

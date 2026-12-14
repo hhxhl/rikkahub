@@ -557,16 +557,22 @@ fun ProviderConfigureLiteRT(
                         enabled = !busy,
                         onClick = {
                             submit(LiteRtConfigSection.MODELS) {
-                                if (model.type == me.rerere.ai.provider.ModelType.EMBEDDING) embeddingRuntime.unload()
-                                else runtime.closeIfLoaded()
-                                val path = installed[model.modelId]
-                                prefs.removeInstalledModel(LocalRuntime.LiteRT, model.modelId)
-                                if (path != null) {
-                                    withContext(Dispatchers.IO) {
-                                        val file = File(path)
-                                        val ownedRoot = ModelInstall.localModelsDir(context).canonicalFile
-                                        if (file.canonicalFile.toPath().startsWith(ownedRoot.toPath())) file.delete()
+                                val removeFiles: suspend () -> Unit = {
+                                    val path = prefs.installedModels(LocalRuntime.LiteRT)[model.modelId]
+                                    if (path != null) {
+                                        withContext(Dispatchers.IO) {
+                                            ModelInstall.removeOwnedLiteRtModel(
+                                                ModelInstall.localModelsDir(context), File(path)
+                                            )
+                                        }
                                     }
+                                    // Preserve registration if disk cleanup fails, so removal can be retried.
+                                    prefs.removeInstalledModel(LocalRuntime.LiteRT, model.modelId)
+                                }
+                                if (model.type == me.rerere.ai.provider.ModelType.EMBEDDING) {
+                                    embeddingRuntime.unload(removeFiles)
+                                } else {
+                                    runtime.closeIfLoaded(removeFiles)
                                 }
                                 val providerId = currentProvider.id
                                 currentOnEdit(currentProvider.copy(models = currentProvider.models.filterNot { it.id == model.id }))
@@ -782,7 +788,7 @@ private fun importLiteRtFile(context: Context, uri: Uri): File {
             val count = input.read(header)
             ModelInstall.isValidMagicForExtension("litertlm", if (count > 0) header.copyOf(count) else byteArrayOf())
         }) { "文件不是有效的 LiteRT-LM 模型" }
-        require(partial.renameTo(target)) { "无法保存模型文件" }
+        ModelInstall.publishModelFile(partial, target, replaceExisting = false)
         return target
     } finally {
         partial.delete()
