@@ -510,6 +510,8 @@ class HighlightCodeVisualTransformation(
     val darkMode: Boolean
 ) : VisualTransformation {
     override fun filter(text: AnnotatedString): TransformedText {
+        // Bound main-thread tokenization and span layout cost for large scripts.
+        if (text.length > 10_000) return TransformedText(text, OffsetMapping.Identity)
         val annotatedString = try {
             val colorPalette = if (darkMode) AtomOneDarkPalette else AtomOneLightPalette
             if (text.text.isEmpty()) {
