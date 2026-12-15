@@ -52,6 +52,7 @@ import me.rerere.rikkahub.data.model.getAssistantOf
 import me.rerere.rikkahub.data.model.getChatModelOf
 import me.rerere.rikkahub.data.model.isAwaitingToolApproval
 import me.rerere.rikkahub.data.repository.FavoriteRepository
+import me.rerere.rikkahub.data.repository.UnreadableConversationException
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.BackgroundShellTask
 import me.rerere.rikkahub.service.ChatError
@@ -127,7 +128,14 @@ class ChatVM(
 
     @OptIn(FlowPreview::class)
     private fun launchDraftSync() = viewModelScope.launch {
-        chatService.initializeConversation(_conversationId)
+        try {
+            chatService.initializeConversation(_conversationId)
+        } catch (e: UnreadableConversationException) {
+            // Keep the session uninitialized and protect the existing draft.
+            chatService.addError(e, _conversationId, context.getString(R.string.error_title_operation))
+            draftRestored.complete(true)
+            return@launch
+        }
         _conversationReady.value = true
         draftRestored.complete(restoreDraft())
         launch {
@@ -217,7 +225,7 @@ class ChatVM(
 
     // viewModelScope 已经取消，防抖中还没写盘的改动放到 appScope 里写
     private fun flushDraft() {
-        if (!draftRestored.isCompleted) return
+        if (!_conversationReady.value || !draftRestored.isCompleted) return
         val draft = inputState.toDraft()
         // 没落库的新会话只有“启动时打开上次的会话”才回得去
         val reachable = chatService.isConversationPersisted(_conversationId) ||
