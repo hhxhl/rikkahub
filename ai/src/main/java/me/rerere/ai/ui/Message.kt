@@ -48,6 +48,8 @@ data class UIMessage(
     val declaredToolCount: Int? = null,
     // null: not prepared; empty: prepared without a hit. Never rendered in the chat UI.
     val knowledgeContext: String? = null,
+    // Provider-reported reason the latest request ended (not cumulative across agent steps).
+    val finishReason: String? = null,
 ) {
     fun summaryAsText(maxLength: Int = Int.MAX_VALUE): String {
         val text = "[${role.name}]: " + parts.joinToString(separator = "\n") { part ->
@@ -106,6 +108,9 @@ data class UIMessage(
 
     /** 最后一次请求结束时的上下文占用（prompt + completion） */
     fun contextTokens(): Int? = contextTokenCount ?: lastRequestUsage()?.let { it.promptTokens + it.completionTokens }
+
+    /** LiteRT reports max_tokens specifically when its allocated context is exhausted. */
+    fun localContextExhausted(): Boolean = contextCapacityTokens != null && finishReason == "max_tokens"
 
     /**
      * 用快照还原出一个只用于展示名称和图标的 [Model]

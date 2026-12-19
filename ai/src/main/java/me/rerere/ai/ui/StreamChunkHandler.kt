@@ -316,6 +316,7 @@ class StreamChunkHandler(private val model: Model? = null) {
             is StreamChunk.Annotations -> copy(annotations = (annotations + chunk.annotations).distinct())
             is StreamChunk.Usage -> copy(usage = usage.merge(chunk.usage))
             is StreamChunk.Finish -> copy(
+                finishReason = chunk.finishReason,
                 contextTokenCount = chunk.contextTokenCount,
                 contextHistoryTrimmed = chunk.contextHistoryTrimmed,
                 contextCapacityTokens = chunk.contextCapacityTokens,
@@ -359,6 +360,7 @@ fun List<UIMessage>.handleTextGenerationResult(
     val incoming = result.message.copy(
         modelId = model?.id,
         usage = result.usage,
+        finishReason = result.finishReason ?: result.message.finishReason,
         finishedAt = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault()),
     ).finishReasoning()
     return if (last().role != incoming.role) {
@@ -367,6 +369,7 @@ fun List<UIMessage>.handleTextGenerationResult(
         dropLast(1) + last().appendMessage(incoming).copy(
             modelId = model?.id ?: last().modelId,
             usage = last().usage.merge(result.usage ?: TokenUsage()),
+            finishReason = incoming.finishReason,
             contextTokenCount = incoming.contextTokenCount,
             contextHistoryTrimmed = incoming.contextHistoryTrimmed,
             contextCapacityTokens = incoming.contextCapacityTokens,

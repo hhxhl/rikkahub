@@ -137,6 +137,12 @@ data class Turn(
  */
 data class RuntimeToolCall(val id: String, val name: String, val argumentsJson: String)
 
+/** Each SDK manual-tool callback contains its own completed calls, not a cumulative list. */
+internal fun runtimeToolChunk(requestId: String, firstIndex: Int, calls: List<ToolCall>): List<RuntimeToolCall> =
+    calls.mapIndexed { index, call ->
+        RuntimeToolCall("litert-$requestId-tool-${firstIndex + index}", call.name, argumentsToJson(call.arguments))
+    }
+
 /** Executed by RikkaHub (including approval/denial), not by LiteRT-LM. */
 data class RuntimeToolResult(
     val id: String,
@@ -350,6 +356,9 @@ sealed interface StreamEvent {
 
     /** SDK-reported KV occupancy after a successful generation, never a delta. */
     data class ContextTokens(val count: Int) : StreamEvent
+
+    /** Content-less native end-of-turn metadata, introduced in LiteRT-LM 0.21.0. */
+    data class TurnFinished(val reason: String) : StreamEvent
 }
 
 /**
@@ -1641,9 +1650,8 @@ class LiteRtRuntime(
             val cancellationRequested = java.util.concurrent.atomic.AtomicBoolean(false)
             val nativeFinished = CompletableDeferred<Throwable?>()
             val responseBuilder = StringBuilder()
-            // How many of the message's tool calls have already been forwarded. The SDK
-            // re-delivers the full list on each callback, so forward only the new tail.
-            var emittedToolCalls = 0
+            // Tool callback chunks are independent. requestedTools.size supplies the next ID.
+            var nativeFinishReason: String? = null
             val requestedTools = mutableListOf<RuntimeToolCall>()
             // From this point onward native state may have changed, even if a send
             // throws or the user cancels before the first token arrives.
@@ -1669,6 +1677,9 @@ class LiteRtRuntime(
                 inputMessage,
                 object : MessageCallback {
                     override fun onMessage(message: Message) {
+                        message.finishReason?.let { reason ->
+                            nativeFinishReason = reason
+                        }
                         message.channels["thought"]?.let { thinking ->
                             if (thinking.isNotEmpty()) {
                                 logFirstOutput("thinking")
@@ -1685,17 +1696,9 @@ class LiteRtRuntime(
                             responseBuilder.append(text)
                             trySendBlocking(StreamEvent.Delta(text))
                         }
-                        val calls = message.toolCalls
-                        if (calls.size > emittedToolCalls) {
+                        if (message.toolCalls.isNotEmpty()) {
                             logFirstOutput("tool")
-                            val fresh = calls.drop(emittedToolCalls).mapIndexed { i, call ->
-                                RuntimeToolCall(
-                                    id = "litert-$requestId-tool-${emittedToolCalls + i}",
-                                    name = call.name,
-                                    argumentsJson = argumentsToJson(call.arguments),
-                                )
-                            }
-                            emittedToolCalls = calls.size
+                            val fresh = runtimeToolChunk(requestId, requestedTools.size, message.toolCalls)
                             requestedTools.addAll(fresh)
                             trySendBlocking(StreamEvent.ToolCalls(fresh))
                         }
@@ -1769,6 +1772,10 @@ class LiteRtRuntime(
                 // snapshot from this coroutine, outside the native callback thread.
                 val error = nativeFinished.await()
                 if (error == null) {
+                    nativeFinishReason?.let { reason ->
+                        android.util.Log.i("LiteRtRuntime", "perf: request=$requestId finishReason=$reason")
+                        send(StreamEvent.TurnFinished(reason))
+                    }
                     val count = runCatching { conv.getTokenCount() }
                         .onFailure { android.util.Log.d("LiteRtRuntime", "getTokenCount unavailable", it) }
                         .getOrNull()

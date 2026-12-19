@@ -19,6 +19,15 @@ import org.junit.Test
  * is still `true` at the moment of the doomed first load).
  */
 class LiteRtProviderTest {
+    @Test
+    fun `native context exhaustion is not lost when tools are present`() {
+        assertEquals("max_tokens", liteRtFinishReason("max_tokens", 0))
+        assertEquals("max_tokens", liteRtFinishReason("max_tokens", 2))
+        assertEquals("tool_calls", liteRtFinishReason("stop", 2))
+        assertEquals("stop", liteRtFinishReason(null, 0))
+        assertEquals("future_reason", liteRtFinishReason("future_reason", 0))
+    }
+
 
     @Test
     fun `OFF disables native thinking without modifying tool availability`() {

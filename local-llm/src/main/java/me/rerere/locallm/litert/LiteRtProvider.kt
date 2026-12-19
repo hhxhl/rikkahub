@@ -679,6 +679,7 @@ class LiteRtProvider(
         }
 
         var toolCallCount = 0
+        var nativeFinishReason: String? = null
         var contextTokenCount: Int? = null
         var firstOutputReceived = false
         run {
@@ -718,6 +719,8 @@ class LiteRtProvider(
                             }
                         }
 
+                        is StreamEvent.TurnFinished -> nativeFinishReason = event.reason
+
                         is StreamEvent.ContextTokens -> {
                             contextTokenCount = event.count
                         }
@@ -756,7 +759,7 @@ class LiteRtProvider(
         // request silently dropped.
         endReasoning()
         emit(StreamChunk.Finish(
-            finishReason = if (toolCallCount > 0) "tool_calls" else "stop",
+            finishReason = liteRtFinishReason(nativeFinishReason, toolCallCount),
             contextTokenCount = contextTokenCount,
             contextHistoryTrimmed = trimmed.size != untrimmedTurnCount,
             contextCapacityTokens = effectiveMaxNumTokens,
@@ -1024,4 +1027,11 @@ class LiteRtProvider(
         internal fun engineContextTokens(requestedMaxTokens: Int, contextCeiling: Int?): Int =
             contextCeiling?.let { minOf(requestedMaxTokens, it) } ?: requestedMaxTokens
     }
+}
+
+/** Preserve a full context signal even when the same turn emitted completed tool calls. */
+internal fun liteRtFinishReason(nativeReason: String?, toolCallCount: Int): String = when {
+    nativeReason == "max_tokens" -> nativeReason
+    toolCallCount > 0 -> "tool_calls"
+    else -> nativeReason ?: "stop"
 }

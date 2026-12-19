@@ -16,6 +16,19 @@ class StreamChunkHandlerTest {
     private val model = Model(modelId = "test-model")
 
     @Test
+    fun `native context exhaustion belongs to latest local request only`() {
+        val handler = StreamChunkHandler(model)
+        var messages = listOf(UIMessage.user("hello"))
+        messages = handler.handle(messages, StreamChunk.Finish(finishReason = "max_tokens", contextCapacityTokens = 4096))
+        assertEquals("max_tokens", messages.last().finishReason)
+        assertEquals(true, messages.last().localContextExhausted())
+        messages = handler.handle(messages, StreamChunk.Finish(finishReason = "stop", contextCapacityTokens = 4096))
+        assertEquals(false, messages.last().localContextExhausted())
+        messages = handler.handle(messages, StreamChunk.Finish(finishReason = "max_tokens"))
+        assertEquals(false, messages.last().localContextExhausted())
+    }
+
+    @Test
     fun `context snapshot is independent of usage and replaced on finish`() {
         val handler = StreamChunkHandler(model)
         var messages = listOf(UIMessage.user("hello"))

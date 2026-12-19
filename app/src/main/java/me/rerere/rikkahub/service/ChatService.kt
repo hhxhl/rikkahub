@@ -877,7 +877,7 @@ class ChatService(
                             if (!canCompress || compressionUseless) return@pause false
                             // 同一条回复只试一次，压缩失败后接着它写时不再重试
                             if (message.id == session.autoCompressedReplyId) return@pause false
-                            if (!reachesAutoCompressThreshold(turn.assistant, turn.model, message.contextTokens(), message.contextHistoryTrimmed)) return@pause false
+                            if (!reachesAutoCompressThreshold(turn.assistant, turn.model, message.contextTokens(), message.contextHistoryTrimmed, message.localContextExhausted())) return@pause false
                             if (freshReply && (message.stepCount ?: 0) <= 1) {
                                 compressionUseless = true
                                 return@pause false
@@ -1175,7 +1175,8 @@ class ChatService(
             if (reply.id == session.autoCompressedReplyId) return null
             // 已经压缩过的话检查点在回复之后，这里取到的是 null
             val model = settings.getChatModelOf(conversation) ?: return null
-            if (!reachesAutoCompressThreshold(assistant, model, conversation.lastContextTokens(), conversation.lastContextHistoryTrimmed())) return null
+            if (!reachesAutoCompressThreshold(assistant, model, conversation.lastContextTokens(), conversation.lastContextHistoryTrimmed(),
+                    reply.localContextExhausted() && conversation.currentMessages.lastOrNull()?.id == reply.id)) return null
 
             session.autoCompressedReplyId = reply.id
             return launchCompressionJob(
@@ -1234,9 +1235,10 @@ class ChatService(
         model: Model,
         contextTokens: Int?,
         historyTrimmed: Boolean = false,
+        contextExhausted: Boolean = false,
     ): Boolean {
         if (!assistant.enableAutoCompress) return false
-        return historyTrimmed || (model.contextLength > 0 && contextTokens != null &&
+        return contextExhausted || historyTrimmed || (model.contextLength > 0 && contextTokens != null &&
             contextTokens >= model.contextLength * assistant.autoCompressThreshold)
     }
 

@@ -26,6 +26,18 @@ import org.junit.Test
 class LiteRtRuntimeTest {
 
     @Test
+    fun `independent SDK tool chunks preserve all calls and unique ordered IDs`() {
+        val first = runtimeToolChunk("turn", 0, listOf(com.google.ai.edge.litertlm.ToolCall("weather", mapOf("city" to "A"))))
+        val second = runtimeToolChunk("turn", first.size, listOf(
+            com.google.ai.edge.litertlm.ToolCall("weather", mapOf("city" to "B")),
+            com.google.ai.edge.litertlm.ToolCall("calendar", emptyMap()),
+        ))
+        assertEquals(listOf("weather", "weather", "calendar"), (first + second).map { it.name })
+        assertEquals(listOf("litert-turn-tool-0", "litert-turn-tool-1", "litert-turn-tool-2"), (first + second).map { it.id })
+        assertEquals("B", Json.parseToJsonElement(second.first().argumentsJson).jsonObject["city"]?.jsonPrimitive?.content)
+    }
+
+    @Test
     fun `idle release waits for the newest activity or reserved request`() {
         assertEquals(1000L, idleReleaseWaitMs(0L, 60_000L, 60_000L, true))
         assertEquals(0L, idleReleaseWaitMs(0L, 61_000L, 60_000L, false))
