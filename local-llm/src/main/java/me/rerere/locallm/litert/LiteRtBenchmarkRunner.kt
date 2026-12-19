@@ -78,6 +78,7 @@ class LiteRtBenchmarkRunner(
         val lastPrefillTokensPerSecond: Double,
         val lastDecodeTokensPerSecond: Double,
         val actualContextTokens: Int = 0,
+        val initToFirstTokenTimeInSecond: Double? = null,
     )
 
     data class Run(val index: Int, val metrics: Metrics)
@@ -95,17 +96,20 @@ class LiteRtBenchmarkRunner(
         val prefillTps: Double get() = runs.map { it.metrics.lastPrefillTokensPerSecond }.average()
         val decodeTps: Double get() = runs.map { it.metrics.lastDecodeTokensPerSecond }.average()
         val ttftSeconds: Double get() = runs.map { it.metrics.timeToFirstTokenInSecond }.average()
+        val initToFirstTokenSeconds: Double? get() = runs.mapNotNull { it.metrics.initToFirstTokenTimeInSecond }
+            .filter { it.isFinite() && it > 0.0 }.takeIf { it.isNotEmpty() }?.average()
         val firstInitMs: Double get() = runs.first().metrics.initTimeInSecond * 1000.0
         val steadyInitMs: Double? get() = runs.drop(1).takeIf { it.isNotEmpty() }
             ?.map { it.metrics.initTimeInSecond * 1000.0 }?.average()
 
-        /** One-row CSV with the Box 3.5.7 summary field names/order for comparisons. */
+        /** Preserve the original Box 3.5.7 columns; append newer native metrics. */
         fun toCsv(appVersion: String): String {
             val header = listOf(
                 "start time (ms)", "end time (ms)", "model name", "accelerator",
                 "prefill tokens count", "decode tokens count", "runs count", "app version",
                 "prefill speed (tokens/sec)", "decode speed (tokens/sec)",
                 "time to first token (sec)", "first init time (ms)", "steady init time (ms)",
+                "init to first token (sec)",
             ).joinToString(",")
             val row = listOf(
                 startedAtMs.toString(), finishedAtMs.toString(), csvCell(modelName),
@@ -113,6 +117,7 @@ class LiteRtBenchmarkRunner(
                 runs.size.toString(), csvCell(appVersion),
                 prefillTps.toString(), decodeTps.toString(), ttftSeconds.toString(),
                 firstInitMs.toString(), steadyInitMs?.toString().orEmpty(),
+                initToFirstTokenSeconds?.toString().orEmpty(),
             ).joinToString(",")
             return "$header\n$row\n"
         }
@@ -207,7 +212,7 @@ class LiteRtBenchmarkRunner(
                         ExperimentalFlags.enableSpeculativeDecoding = previousSpec
                         ExperimentalFlags.enableConversationConstrainedDecoding = previousConstraint
                     }
-                    android.util.Log.i("LiteRtRuntime", "benchmark: run=${index + 1} requestedContext=$contextTokens actualContext=${info.maxNumTokens}")
+                    android.util.Log.i("LiteRtRuntime", "benchmark: run=${index + 1} requestedContext=$contextTokens actualContext=${info.maxNumTokens} initToFirstTokenSeconds=${info.initToFirstTokenTimeInSecond}")
                     // Keep the SDK's BenchmarkInfo internal to :local-llm. Public API
                     // must not expose it because the dependency uses `implementation`.
                     results.add(Run(index + 1, Metrics(
@@ -218,6 +223,7 @@ class LiteRtBenchmarkRunner(
                         lastPrefillTokensPerSecond = info.lastPrefillTokensPerSecond,
                         lastDecodeTokensPerSecond = info.lastDecodeTokensPerSecond,
                         actualContextTokens = info.maxNumTokens,
+                        initToFirstTokenTimeInSecond = info.initToFirstTokenTimeInSecond.takeIf { it.isFinite() && it > 0.0 },
                     )))
                     onProgress(index + 1)
                 }

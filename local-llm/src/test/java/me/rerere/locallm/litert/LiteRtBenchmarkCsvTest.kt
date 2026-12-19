@@ -61,8 +61,24 @@ class LiteRtBenchmarkCsvTest {
         assertEquals(20.0, result.decodeTps, 0.001)
         assertEquals(12000.0, result.firstInitMs, 0.001)
         assertEquals(5000.0, result.steadyInitMs!!, 0.001)
-        assertEquals(13, result.toCsv("3.2.0").lines().first().split(',').size)
+        assertEquals(14, result.toCsv("3.2.0").lines().first().split(',').size)
+        assertEquals(null, result.initToFirstTokenSeconds)
+        assertEquals("init to first token (sec)", result.toCsv("3.2.0").lines().first().split(',').last())
         assertTrue(result.toCsv("3.2.0").contains("\"Gemma 3 1B-IT\""))
+    }
+
+    @Test
+    fun `new native cold start metric ignores missing and invalid values`() {
+        val result = LiteRtBenchmarkRunner.Result(
+            modelName = "E2B", accelerator = "GPU", prefillTokens = 256, decodeTokens = 256,
+            startedAtMs = 1, finishedAtMs = 2,
+            runs = listOf(
+                LiteRtBenchmarkRunner.Run(1, info(2.0, 50.0, 12.0).copy(initToFirstTokenTimeInSecond = 3.0)),
+                LiteRtBenchmarkRunner.Run(2, info(2.0, 50.0, 12.0).copy(initToFirstTokenTimeInSecond = 5.0)),
+                LiteRtBenchmarkRunner.Run(3, info(2.0, 50.0, 12.0)),
+            ),
+        )
+        assertEquals(4.0, result.initToFirstTokenSeconds!!, 0.001)
     }
 
     @Test

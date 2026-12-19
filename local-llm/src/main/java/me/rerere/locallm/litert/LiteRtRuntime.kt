@@ -12,6 +12,7 @@ import com.google.ai.edge.litertlm.Conversation
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ExecutorStats
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.Message
@@ -142,6 +143,13 @@ internal fun runtimeToolChunk(requestId: String, firstIndex: Int, calls: List<To
     calls.mapIndexed { index, call ->
         RuntimeToolCall("litert-$requestId-tool-${firstIndex + index}", call.name, argumentsToJson(call.arguments))
     }
+
+/** Optional SDK metrics; no prompt, token contents or tool arguments are logged. */
+private fun logExecutorStats(requestId: String, stats: ExecutorStats, parent: String = "") {
+    val module = listOf(parent, stats.moduleName).filter { it.isNotEmpty() }.joinToString("/")
+    android.util.Log.i("LiteRtRuntime", "perf: request=$requestId executorStats module=$module metrics=${stats.metrics} latenciesUs=${stats.latenciesInMicroseconds}")
+    stats.substats.forEach { logExecutorStats(requestId, it, module) }
+}
 
 /** Executed by RikkaHub (including approval/denial), not by LiteRT-LM. */
 data class RuntimeToolResult(
@@ -1652,6 +1660,7 @@ class LiteRtRuntime(
             val responseBuilder = StringBuilder()
             // Tool callback chunks are independent. requestedTools.size supplies the next ID.
             var nativeFinishReason: String? = null
+            var nativeExecutorStats: ExecutorStats? = null
             val requestedTools = mutableListOf<RuntimeToolCall>()
             // From this point onward native state may have changed, even if a send
             // throws or the user cancels before the first token arrives.
@@ -1679,6 +1688,7 @@ class LiteRtRuntime(
                     override fun onMessage(message: Message) {
                         message.finishReason?.let { reason ->
                             nativeFinishReason = reason
+                            nativeExecutorStats = message.executorStats
                         }
                         message.channels["thought"]?.let { thinking ->
                             if (thinking.isNotEmpty()) {
@@ -1772,6 +1782,7 @@ class LiteRtRuntime(
                 // snapshot from this coroutine, outside the native callback thread.
                 val error = nativeFinished.await()
                 if (error == null) {
+                    nativeExecutorStats?.let { logExecutorStats(requestId, it) }
                     nativeFinishReason?.let { reason ->
                         android.util.Log.i("LiteRtRuntime", "perf: request=$requestId finishReason=$reason")
                         send(StreamEvent.TurnFinished(reason))

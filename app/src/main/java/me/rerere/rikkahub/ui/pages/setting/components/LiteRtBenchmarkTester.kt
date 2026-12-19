@@ -191,6 +191,7 @@ fun LiteRtBenchmarkTester(
                         Text(stringResource(R.string.litert_benchmark_init,
                             formatMetric(stats.firstInitMs),
                             stats.steadyInitMs?.let(::formatMetric) ?: "—"))
+                        stats.initToFirstTokenSeconds?.let { Text("初始化至首 Token：${formatMetric(it)} 秒") }
                         stats.runs.forEach { run ->
                             Text(stringResource(R.string.litert_benchmark_one_run,
                                 run.index, formatMetric(run.metrics.lastPrefillTokensPerSecond),
