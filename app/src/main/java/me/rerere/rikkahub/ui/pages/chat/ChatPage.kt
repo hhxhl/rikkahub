@@ -184,13 +184,16 @@ fun ChatPage(
     // The selected local model is preloaded; the visible chat can also prefill replayable history.
     // The preloader owns its background scope so recomposition/navigation cannot cancel a
     // native Engine.initialize() halfway through; Provider.streamText remains the fallback.
-    val selectedLocalModelId = currentChatModel?.takeIf {
+    // Resolve against the loaded conversation snapshot, not the asynchronously updated
+    // model flow or the placeholder assistant before the session has initialized.
+    val preloadModel = if (conversationReady && !setting.init) setting.getChatModelOf(conversation) else null
+    val selectedLocalModelId = preloadModel?.takeIf {
         it.findProvider(setting.providers) is ProviderSetting.LiteRtLocal
     }?.modelId
-    ForegroundPreloadEffect(id, selectedLocalModelId, currentChatModel, assistant, conversation.config,
+    ForegroundPreloadEffect(id, selectedLocalModelId, preloadModel, assistant, conversation.config,
         conversation.customSystemPrompt, conversation.workspaceCwd, conversation.modeInjectionIds,
-        conversation.lorebookIds, setting.init) { isCurrent ->
-        if (!setting.init) {
+        conversation.lorebookIds, setting.init, conversationReady) { isCurrent ->
+        if (!setting.init && conversationReady) {
             liteRtPreloader.onModelSelected(selectedLocalModelId, isCurrent)
             // Also notify on an online selection, invalidating older queued local prewarm work.
             vm.prewarmLocalPrefix(isCurrent)

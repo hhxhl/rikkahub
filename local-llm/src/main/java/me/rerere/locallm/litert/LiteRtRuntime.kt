@@ -17,7 +17,6 @@ import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
-import com.google.ai.edge.litertlm.ModelInfo
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ToolProvider
 import com.google.ai.edge.litertlm.ToolCall
@@ -776,11 +775,7 @@ class LiteRtRuntime(
             "Unsupported LiteRT backend: $preferredAccel"
         }
         val accel = preferredAccel
-        val fileSupportsSpec = try {
-            ModelInfo.from(modelPath).use { info ->
-                (info as? ModelInfo.Llm)?.hasSpeculativeDecodingSupport() == true
-            }
-        } catch (_: Throwable) { false }
+        val fileSupportsSpec = LiteRtModelMetadata.supportsSpeculativeDecoding(File(modelPath))
         val key = EngineKey(
             modelPath = modelPath,
             accelerator = accel,
@@ -956,14 +951,9 @@ class LiteRtRuntime(
             "Unsupported LiteRT backend: $preferredAccel"
         }
         val accel = preferredAccel
-        // Probe the file for speculative-decoding support BEFORE building the engine.
-        val supportsSpeculativeDecoding = try {
-            ModelInfo.from(modelPath).use { info ->
-                (info as? ModelInfo.Llm)?.hasSpeculativeDecodingSupport() == true
-            }
-        } catch (_: Throwable) {
-            false
-        }
+        // Provider and preloader already inspect model metadata. Reuse their file-keyed
+        // capability snapshot instead of opening ModelInfo again for every warm request.
+        val supportsSpeculativeDecoding = LiteRtModelMetadata.supportsSpeculativeDecoding(File(modelPath))
         val effectiveSpeculativeDecoding = speculativeDecoding && supportsSpeculativeDecoding
 
         val desiredEngineKey = EngineKey(
@@ -1028,7 +1018,10 @@ class LiteRtRuntime(
         // Read actual KV only for a verified append or exact pending TOOL continuation.
         // Configuration changes, edited history, media and missing KV counts go cold.
         val warmRemaining = if (prepareColdHistory != null && sameConversation && current != null) {
-            val addedTokens = reusableInputTokens(
+            val addedTokens = reusablePrewarmedInputTokens(
+                current.pristineConversation && current.prefixPrewarmed,
+                current.initialHistorySignatures, initialTurnHistory, warmToolResults,
+            ) ?: reusableInputTokens(
                 current.processed, current.completedToolTurn, current.pendingToolBatch,
                 initialTurnHistory, warmToolResults,
             )
@@ -1579,8 +1572,16 @@ class LiteRtRuntime(
                 turn.images.any { !it.url.startsWith("data:", ignoreCase = true) } ||
                     turn.audio.any { !it.url.startsWith("data:", ignoreCase = true) }
             }
-            val planned = if (forceCold) TurnPlan.Cold else
-                planTurns(instance.processed, historySignatures, hasMedia || mutableMedia)
+            val prewarmedAppend = !forceCold && !hasMedia && !mutableMedia &&
+                reusablePrewarmedInputTokens(
+                    instance.pristineConversation && instance.prefixPrewarmed,
+                    instance.initialHistorySignatures, history, toolResults,
+                ) != null
+            val planned = when {
+                forceCold -> TurnPlan.Cold
+                prewarmedAppend -> TurnPlan.Warm(sendFromIndex = history.lastIndex)
+                else -> planTurns(instance.processed, historySignatures, hasMedia || mutableMedia)
+            }
             // Only a newly appended USER can be submitted as a user message.
             val plan = if (planned is TurnPlan.Warm &&
                 history[planned.sendFromIndex].role != ROLE_USER
@@ -1599,6 +1600,9 @@ class LiteRtRuntime(
                 ""
             } else when (plan) {
                 is TurnPlan.Warm -> {
+                    if (prewarmedAppend) {
+                        android.util.Log.i("LiteRtRuntime", "perf: prefixPrewarm=hit request=$requestId budget=live-kv")
+                    }
                     android.util.Log.d("LiteRtRuntime", "streamTurns: Warm append")
                     history[plan.sendFromIndex].rawText
                 }
@@ -1709,8 +1713,8 @@ class LiteRtRuntime(
             val firstTextLogged = java.util.concurrent.atomic.AtomicBoolean(false)
             val perfMode = when {
                 nativeToolResults != null -> "tool-warm"
-                plan is TurnPlan.Warm -> "warm"
                 usedPrewarmedPrefix -> "prefix-prewarmed"
+                plan is TurnPlan.Warm -> "warm"
                 else -> "cold"
             }
             fun logFirstOutput(kind: String) {
@@ -2010,6 +2014,21 @@ class LiteRtRuntime(
             if (occupied == null || occupied <= 0) return null
             return (contextTokens.toLong() - occupied - inputTokens - LiteRtTokenEstimator.TEMPLATE_OVERHEAD_TOKENS)
                 .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+        }
+
+        /** Only a verified, native-prefilled text prefix may bypass full cold budgeting. */
+        internal fun reusablePrewarmedInputTokens(
+            prefixReady: Boolean,
+            prefix: List<String>,
+            history: List<Turn>,
+            supplied: List<RuntimeToolResult>,
+        ): Int? {
+            if (!prefixReady || supplied.isNotEmpty()) return null
+            val last = history.lastOrNull() ?: return null
+            if (last.role != ROLE_USER || history.any { it.images.isNotEmpty() || it.audio.isNotEmpty() }) return null
+            if (prefix.size != history.size - 1 ||
+                history.dropLast(1).map { it.signature } != prefix) return null
+            return LiteRtTokenEstimator.incrementalInputTokens(last.rawText)
         }
 
         /** Read-only counterpart of streamTurns' exact prefix and tool-batch checks. */

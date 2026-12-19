@@ -5,6 +5,7 @@ import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelType
 import com.google.ai.edge.litertlm.ModelInfo
+import com.google.ai.edge.litertlm.ExperimentalApi
 import java.io.File
 
 /**
@@ -30,16 +31,37 @@ object LiteRtModelMetadata {
         val topP: Double,
         val temperature: Double,
         val dynamicContext: Boolean? = null,
+        val speculativeDecoding: Boolean? = null,
     )
-    private data class CachedInfo(val path: String, val size: Long, val modified: Long, val info: FileInfo?)
-    @Volatile private var cachedInfo: CachedInfo? = null
 
-    internal fun inspect(file: File): FileInfo? {
-        val path = file.absolutePath
-        val size = file.length()
-        val modified = file.lastModified()
-        cachedInfo?.takeIf { it.path == path && it.size == size && it.modified == modified }?.let { return it.info }
-        val info = runCatching {
+    // Keep only scalar metadata, never a native ModelInfo handle. Serialize concurrent
+    // preload/request reads and invalidate on file replacement, just like EngineKey.
+    internal class FileInfoCache(private val read: (String) -> FileInfo?) {
+        private data class Key(val path: String, val size: Long, val modified: Long)
+        private var cached: Pair<Key, FileInfo>? = null
+
+        private fun key(file: File) = Key(file.absolutePath, file.length(), file.lastModified())
+
+        @Synchronized
+        fun inspect(file: File): FileInfo? {
+            val before = key(file)
+            cached?.takeIf { it.first == before }?.let { return it.second }
+            cached = null
+            val info = read(before.path)
+            // Do not return or cache metadata from a concurrently replaced file.
+            if (key(file) != before) return null
+            if (info != null) cached = before to info
+            return info
+        }
+    }
+
+    private val fileInfoCache = FileInfoCache(::readFileInfo)
+
+    internal fun inspect(file: File): FileInfo? = fileInfoCache.inspect(file)
+
+    @OptIn(ExperimentalApi::class)
+    private fun readFileInfo(path: String): FileInfo? =
+        runCatching {
             ModelInfo.from(path).use { model ->
                 val llm = model as? ModelInfo.Llm ?: return@use null
                 // An unavailable field must not discard all other successfully read metadata.
@@ -55,12 +77,19 @@ object LiteRtModelMetadata {
                     topP = sampler?.topP?.toDouble() ?: Double.NaN,
                     temperature = sampler?.temperature?.toDouble() ?: Double.NaN,
                     dynamicContext = runCatching { llm.isDynamicContext() }.getOrNull(),
+                    speculativeDecoding = runCatching { llm.hasSpeculativeDecodingSupport() }.getOrNull(),
                 )
             }
         }.getOrNull()
-        cachedInfo = CachedInfo(path, size, modified, info)
-        return info
-    }
+
+    @OptIn(ExperimentalApi::class)
+    internal fun supportsSpeculativeDecoding(file: File): Boolean =
+        inspect(file)?.speculativeDecoding ?: runCatching {
+            // Preserve the previous direct probe as a fallback for incomplete metadata.
+            ModelInfo.from(file.absolutePath).use { info ->
+                (info as? ModelInfo.Llm)?.hasSpeculativeDecodingSupport() == true
+            }
+        }.getOrDefault(false)
 
     internal fun runtimeConfig(file: File, modelId: String): LiteRtModelConfig {
         val base = LiteRtModelDefaults.forModelFile(modelId)

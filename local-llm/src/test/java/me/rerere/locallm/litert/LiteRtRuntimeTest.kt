@@ -149,6 +149,22 @@ class LiteRtRuntimeTest {
     }
 
     @Test
+    fun `verified prefilled prefix budgets only the newest user input`() {
+        val history = listOf(Turn(ROLE_USER, "old"), Turn(ROLE_ASSISTANT, "reply"), Turn(ROLE_USER, "你好"))
+        val prefix = history.dropLast(1).map { it.signature }
+        assertEquals(3, LiteRtRuntime.reusablePrewarmedInputTokens(true, prefix, history, emptyList()))
+        assertEquals(3, LiteRtRuntime.reusablePrewarmedInputTokens(true, emptyList(), history.takeLast(1), emptyList()))
+        assertEquals(null, LiteRtRuntime.reusablePrewarmedInputTokens(false, prefix, history, emptyList()))
+        assertEquals(null, LiteRtRuntime.reusablePrewarmedInputTokens(true, prefix,
+            listOf(Turn(ROLE_USER, "edited"), history[1], history[2]), emptyList()))
+        assertEquals(null, LiteRtRuntime.reusablePrewarmedInputTokens(true, prefix, history.dropLast(1), emptyList()))
+        assertEquals(null, LiteRtRuntime.reusablePrewarmedInputTokens(true, prefix,
+            history.dropLast(1) + history.last().copy(images = listOf(me.rerere.ai.ui.UIMessagePart.Image("file:///a.png"))), emptyList()))
+        assertEquals(null, LiteRtRuntime.reusablePrewarmedInputTokens(true, prefix, history,
+            listOf(RuntimeToolResult("id", "search_web", "{}", "result"))))
+    }
+
+    @Test
     fun `changed or unverified history cannot bypass cold budgeting`() {
         val history = listOf(Turn(ROLE_USER, "old"), Turn(ROLE_ASSISTANT, "reply"), Turn(ROLE_USER, "new"))
         val changed = listOf(Turn(ROLE_USER, "edited"), history[1], history[2])

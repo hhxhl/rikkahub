@@ -8,7 +8,6 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
-import com.google.ai.edge.litertlm.ModelInfo
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.benchmark
 import java.io.File
@@ -165,13 +164,8 @@ class LiteRtBenchmarkRunner(
         val config = LiteRtModelMetadata.runtimeConfig(modelFile, modelId)
         val limits = LiteRtModelFile.resolveContextLimits(modelFile, modelId, config)
         val settings = preferences.liteRtRuntimeSettings(LocalRuntime.LiteRT)
-        val fileSupportsSpec = if (settings.speculativeDecoding) {
-            runCatching {
-                ModelInfo.from(modelPath).use { info ->
-                    (info as? ModelInfo.Llm)?.hasSpeculativeDecodingSupport() == true
-                }
-            }.getOrDefault(false)
-        } else false
+        val fileSupportsSpec = settings.speculativeDecoding &&
+            LiteRtModelMetadata.supportsSpeculativeDecoding(modelFile)
         val configuration = resolveConfiguration(
             config, settings, accelerator, limits.ceiling, limits.defaultTokens, fileSupportsSpec,
         )

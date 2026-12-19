@@ -100,6 +100,30 @@ class LiteRtModelMetadataTest {
     }
 
     @Test
+    fun `native metadata cache reuses a file fingerprint and retries failures`() {
+        val file = java.io.File.createTempFile("litert-metadata", ".litertlm")
+        try {
+            file.writeText("model")
+            var reads = 0
+            val info = LiteRtModelMetadata.FileInfo(4096, false, false, false, false, 0, Double.NaN, Double.NaN,
+                dynamicContext = true, speculativeDecoding = true)
+            val cache = LiteRtModelMetadata.FileInfoCache {
+                reads++
+                if (reads == 1) null else info
+            }
+            assertEquals(null, cache.inspect(file))
+            assertEquals(info, cache.inspect(file))
+            assertEquals(info, cache.inspect(file))
+            assertEquals(2, reads)
+            file.appendText("changed")
+            assertEquals(info, cache.inspect(file))
+            assertEquals(3, reads)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun `merge preserves user-set abilities and modalities, only adds catalog ones`() {
         val current = LiteRtModelMetadata.Capabilities(
             inputModalities = listOf(Modality.TEXT),
