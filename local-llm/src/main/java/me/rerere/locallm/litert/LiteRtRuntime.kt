@@ -561,6 +561,10 @@ class LiteRtRuntime(
     @Volatile
     private var idleTeardownJob: kotlinx.coroutines.Job? = null
 
+    // ProcessLifecycleOwner updates this before the cached-app freezer can suspend us.
+    @Volatile
+    private var backgroundSinceMs: Long? = null
+
     private val idleScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
     )
@@ -588,6 +592,14 @@ class LiteRtRuntime(
         armIdleTeardown()
     }
 
+    /** Shorten the idle deadline while the app is hidden, without keeping the process alive. */
+    @Synchronized
+    fun setAppVisible(visible: Boolean) {
+        if (visible == (backgroundSinceMs == null)) return
+        backgroundSinceMs = if (visible) null else android.os.SystemClock.elapsedRealtime()
+        armIdleTeardown()
+    }
+
     /** Keep checking until every idle engine is retired. A busy reservation or a
      *  pending native stop must not consume the only scheduled idle check. */
     @Synchronized
@@ -602,24 +614,27 @@ class LiteRtRuntime(
                 waitMs = mutex.withLock {
                     if (!retireQuarantinedLocked()) return@withLock minOf(delay, 1000L)
                     val now = android.os.SystemClock.elapsedRealtime()
+                    val backgroundSince = backgroundSinceMs
                     var next = Long.MAX_VALUE
                     loaded?.let { current ->
-                        val wait = idleReleaseWaitMs(current.lastUseAtMs, now, delay, current.pendingStreamOwner != null)
+                        val wait = idleReleaseWaitMs(current.lastUseAtMs, now, delay, current.pendingStreamOwner != null, backgroundSince)
                         if (wait == 0L) {
                             val conversationClosed = closeIdleResource("conversation") { current.conversation.close() }
                             val engineClosed = closeIdleResource("engine") { current.engine.close() }
                             loaded = null
                             val result = if (conversationClosed && engineClosed) "idleRelease" else "idleReleaseFailed"
-                            android.util.Log.i("LiteRtRuntime", "perf: $result=loaded idleMs=${now - current.lastUseAtMs}")
+                            val reason = idleReleaseReason(current.lastUseAtMs, now, delay)
+                            android.util.Log.i("LiteRtRuntime", "perf: $result=loaded idleMs=${now - current.lastUseAtMs} reason=$reason")
                         } else next = minOf(next, wait)
                     }
                     preloaded?.let { staged ->
-                        val wait = idleReleaseWaitMs(staged.lastUseAtMs, now, delay, false)
+                        val wait = idleReleaseWaitMs(staged.lastUseAtMs, now, delay, false, backgroundSince)
                         if (wait == 0L) {
                             val closed = closeIdleResource("preloaded engine") { staged.engine.close() }
                             preloaded = null
                             val result = if (closed) "idleRelease" else "idleReleaseFailed"
-                            android.util.Log.i("LiteRtRuntime", "perf: $result=preloaded idleMs=${now - staged.lastUseAtMs}")
+                            val reason = idleReleaseReason(staged.lastUseAtMs, now, delay)
+                            android.util.Log.i("LiteRtRuntime", "perf: $result=preloaded idleMs=${now - staged.lastUseAtMs} reason=$reason")
                         } else next = minOf(next, wait)
                     }
                     publishBackendStatus()
@@ -2084,6 +2099,25 @@ class LiteRtRuntime(
     }
 }
 
+private const val BACKGROUND_IDLE_RELEASE_GRACE_MS = 2_000L
+
 /** Zero means due now; a reserved request is checked again without closing its engine. */
-internal fun idleReleaseWaitMs(lastUseMs: Long, nowMs: Long, timeoutMs: Long, reserved: Boolean): Long =
-    if (reserved) minOf(timeoutMs, 1000L) else (timeoutMs - (nowMs - lastUseMs)).coerceAtLeast(0L)
+internal fun idleReleaseWaitMs(
+    lastUseMs: Long,
+    nowMs: Long,
+    timeoutMs: Long,
+    reserved: Boolean,
+    backgroundSinceMs: Long? = null,
+): Long {
+    // Zero retention setting disables automatic release, including the background policy.
+    if (timeoutMs <= 0L) return Long.MAX_VALUE
+    if (reserved) return minOf(timeoutMs, 1000L)
+    val idleWait = (timeoutMs - (nowMs - lastUseMs)).coerceAtLeast(0L)
+    val backgroundWait = backgroundSinceMs?.let {
+        (BACKGROUND_IDLE_RELEASE_GRACE_MS - (nowMs - it)).coerceAtLeast(0L)
+    } ?: Long.MAX_VALUE
+    return minOf(idleWait, backgroundWait)
+}
+
+private fun idleReleaseReason(lastUseMs: Long, nowMs: Long, timeoutMs: Long): String =
+    if (nowMs - lastUseMs >= timeoutMs) "timeout" else "background"

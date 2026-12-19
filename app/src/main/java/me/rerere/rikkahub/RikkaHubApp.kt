@@ -82,6 +82,7 @@ class RikkaHubApp : Application() {
             workManagerFactory()
             modules(appModule, viewModelModule, dataSourceModule, repositoryModule)
         }
+        observeLocalModelVisibility()
         get<AppScope>().launch {
             get<me.rerere.rikkahub.data.knowledge.KnowledgeRepository>().observeSelection()
         }
@@ -138,6 +139,22 @@ class RikkaHubApp : Application() {
                 Log.e(TAG, "resumeMediaCreations failed", it)
             }
         }
+    }
+
+    private fun observeLocalModelVisibility() {
+        // A cached process may be frozen before the configured idle timeout expires.
+        // Process lifecycle avoids releasing the model during activity recreation.
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_START ->
+                        get<me.rerere.locallm.litert.LiteRtRuntime>().setAppVisible(true)
+                    Lifecycle.Event.ON_STOP ->
+                        get<me.rerere.locallm.litert.LiteRtRuntime>().setAppVisible(false)
+                    else -> Unit
+                }
+            }
+        )
     }
 
     private fun resumeMemoryConsolidation() {

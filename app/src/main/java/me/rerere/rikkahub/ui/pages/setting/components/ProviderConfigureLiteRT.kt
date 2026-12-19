@@ -374,7 +374,7 @@ fun ProviderConfigureLiteRT(
             HorizontalDivider()
             LiteRtNumericSettingRow(
                 title = "模型空闲释放时间",
-                description = "聊天模型与 Embedding 共用此时长，各自空闲达到该时间后释放模型及相关缓存；0 表示不自动释放。",
+                description = "聊天模型与 Embedding 共用常规空闲释放时间。应用进入后台后，空闲聊天模型约 2 秒内提前释放，避免系统冻结；0 表示不自动释放。",
                 value = idleSecondsField,
                 onValueChange = { idleSecondsField = it },
                 unit = "秒",

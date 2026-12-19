@@ -54,6 +54,24 @@ class LiteRtRuntimeTest {
     }
 
     @Test
+    fun `hidden process releases idle model before cached app freeze`() {
+        assertEquals(2_000L, idleReleaseWaitMs(0L, 1_000L, 30_000L, false, 1_000L))
+        assertEquals(0L, idleReleaseWaitMs(0L, 3_000L, 30_000L, false, 1_000L))
+        // Background grace must not extend the normal idle deadline.
+        assertEquals(500L, idleReleaseWaitMs(0L, 29_500L, 30_000L, false, 29_500L))
+        // A quick foreground return restores the original deadline.
+        assertEquals(27_000L, idleReleaseWaitMs(0L, 3_000L, 30_000L, false))
+    }
+
+    @Test
+    fun `background release preserves native reservation and disabled timer`() {
+        assertEquals(1_000L, idleReleaseWaitMs(0L, 10_000L, 30_000L, true, 1_000L))
+        // Once generation finishes, an already expired background grace allows release.
+        assertEquals(0L, idleReleaseWaitMs(10_000L, 10_000L, 30_000L, false, 1_000L))
+        assertEquals(Long.MAX_VALUE, idleReleaseWaitMs(0L, 30_000L, 0L, false, 1_000L))
+    }
+
+    @Test
     fun `GPU IrModel defaults off and is gated by accelerator`() {
         assertFalse(me.rerere.locallm.LiteRtRuntimeSettings().gpuUseIrModel)
         assertFalse(LiteRtRuntime.effectiveGpuIrModel(false, "GPU"))
