@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -42,6 +43,7 @@ import me.rerere.ai.ui.UIMessage
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.ai.ui.isEmptyInputMessage
 import me.rerere.locallm.litert.LocalContextCompressionRequiredException
+import me.rerere.locallm.litert.LiteRtRuntime
 import me.rerere.ai.provider.ProviderSetting
 import me.rerere.common.android.Logging
 import me.rerere.rikkahub.AppScope
@@ -140,6 +142,7 @@ class ChatService(
     private val backgroundShellManager: BackgroundShellManager,
     private val draftStore: ChatDraftStore,
     private val knowledgeRepository: KnowledgeRepository,
+    private val liteRtRuntime: LiteRtRuntime,
 ) {
     /** 一次 agent 运行发给模型的消息，和回复要写进的节点 */
     private class ReplyTarget(val history: List<UIMessage>, val nodeId: Uuid) {
@@ -890,7 +893,17 @@ class ChatService(
                     )
                     finishReason = null
                     try {
-                    runAgent(request, hooks).flowOn(Dispatchers.IO).collect { event ->
+                    val agentEvents = runAgent(request, hooks)
+                    val events = if (turn.providerSetting is ProviderSetting.LiteRtLocal) {
+                        // The agent returns on approval, completion, pause or cancellation;
+                        // only an active local agent may protect its pending TOOL batch.
+                        flow {
+                            liteRtRuntime.withActiveAgentRun(conversationId.toString()) {
+                                agentEvents.collect { emit(it) }
+                            }
+                        }
+                    } else agentEvents
+                    events.flowOn(Dispatchers.IO).collect { event ->
                         when (event) {
                             is AgentEvent.MessageUpdated -> {
                                 // 生成过程中只有网络重试的提示会留着，收到新内容说明重试已经成功

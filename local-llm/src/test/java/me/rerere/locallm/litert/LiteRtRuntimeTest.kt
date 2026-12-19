@@ -72,6 +72,27 @@ class LiteRtRuntimeTest {
     }
 
     @Test
+    fun `only the active session with a pending tool batch can defer background release`() {
+        assertTrue(shouldRetainToolContinuation("chat", true, setOf("chat")))
+        assertFalse(shouldRetainToolContinuation("chat", true, emptySet()))
+        assertFalse(shouldRetainToolContinuation("chat", true, setOf("other")))
+        assertFalse(shouldRetainToolContinuation("chat", false, setOf("chat")))
+        assertFalse(shouldRetainToolContinuation(null, true, setOf("chat")))
+    }
+
+    @Test
+    fun `active tool continuation defers background grace but not user idle timeout`() {
+        // A background search completes within the configured retention window.
+        assertEquals(25_000L, idleReleaseWaitMs(0L, 5_000L, 30_000L, false, 1_000L, true))
+        // Foreground and background both honor the normal timeout.
+        assertEquals(25_000L, idleReleaseWaitMs(0L, 5_000L, 30_000L, false, null, true))
+        assertEquals(0L, idleReleaseWaitMs(0L, 30_000L, 30_000L, false, 1_000L, true))
+        // Approval, completion, or cancellation ends the active agent scope.
+        assertEquals(0L, idleReleaseWaitMs(0L, 5_000L, 30_000L, false, 1_000L, false))
+        assertEquals(Long.MAX_VALUE, idleReleaseWaitMs(0L, 30_000L, 0L, false, 1_000L, true))
+    }
+
+    @Test
     fun `GPU IrModel defaults off and is gated by accelerator`() {
         assertFalse(me.rerere.locallm.LiteRtRuntimeSettings().gpuUseIrModel)
         assertFalse(LiteRtRuntime.effectiveGpuIrModel(false, "GPU"))
@@ -392,6 +413,65 @@ class LiteRtRuntimeTest {
         val tool = input.contents.contents.single() as com.google.ai.edge.litertlm.Content.ToolResponse
         assertEquals("search_web", tool.name)
         assertEquals("official page", tool.response)
+    }
+
+    @Test
+    fun `prepared Cold TOOL prefix ends at the last MODEL batch and sends final TOOL separately`() {
+        val history = listOf(
+            Turn(ROLE_USER, "query"),
+            Turn(ROLE_ASSISTANT, "tools", listOf(
+                NativeReplayPart.Tool("search_web", """{"q":"android"}""", "first result", "batch1"),
+                NativeReplayPart.Tool("calendar", "{}", "second result", "batch2"),
+                NativeReplayPart.Tool("get_time_info", "{}", "third result", "batch2"),
+            )),
+        )
+        val (initial, input) = prepareNativeColdToolReplay(history)!!
+        assertEquals(listOf(
+            com.google.ai.edge.litertlm.Role.USER,
+            com.google.ai.edge.litertlm.Role.MODEL,
+            com.google.ai.edge.litertlm.Role.TOOL,
+            com.google.ai.edge.litertlm.Role.MODEL,
+        ), initial.map { it.role })
+        assertEquals(listOf("calendar", "get_time_info"), initial.last().toolCalls.map { it.name })
+        assertEquals(com.google.ai.edge.litertlm.Role.TOOL, input.role)
+        assertEquals(listOf("second result", "third result"), input.contents.contents.map {
+            (it as com.google.ai.edge.litertlm.Content.ToolResponse).response
+        })
+    }
+
+    @Test
+    fun `prepared Cold TOOL replay matches only an unchanged pristine structured history`() {
+        val first = Turn(ROLE_USER, "query")
+        val call = NativeReplayPart.Tool("search_web", """{"q":"android"}""", "result", "batch")
+        val last = Turn(ROLE_ASSISTANT, "tool", listOf(call))
+        val history = listOf(first, last)
+        val signatures = history.map { it.signature }
+        fun matches(candidate: List<Turn>) = matchesPreparedColdToolReplay(
+            signatures, candidate.map { it.signature }, true, false,
+        )
+        assertTrue(matches(history))
+        assertFalse(matches(listOf(first.copy(rawText = "changed"), last)))
+        for (changed in listOf(
+            call.copy(name = "calendar"), call.copy(argumentsJson = "{}"),
+            call.copy(output = "new result"), call.copy(batchId = "other"),
+        )) {
+            assertFalse(matches(listOf(first, last.copy(nativeParts = listOf(changed)))))
+        }
+        assertFalse(matchesPreparedColdToolReplay(signatures, signatures, false, false))
+        assertFalse(matchesPreparedColdToolReplay(signatures, signatures, true, true))
+        assertFalse(matchesPreparedColdToolReplay(null, signatures, true, false))
+    }
+
+    @Test
+    fun `Cold TOOL preparation rejects missing results and historical media`() {
+        val first = Turn(ROLE_USER, "query")
+        val call = NativeReplayPart.Tool("search_web", "{}", "result")
+        val last = Turn(ROLE_ASSISTANT, "tool", listOf(call))
+        assertEquals(null, prepareNativeColdToolReplay(listOf(
+            first.copy(images = listOf(me.rerere.ai.ui.UIMessagePart.Image("file:///one.png"))), last,
+        )))
+        assertEquals(null, prepareNativeColdToolReplay(listOf(first, last.copy(nativeParts = listOf(call.copy(output = null))))))
+        assertEquals(null, prepareNativeColdToolReplay(listOf(first, last, Turn(ROLE_USER, "next"))))
     }
 
     @Test

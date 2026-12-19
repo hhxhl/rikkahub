@@ -341,6 +341,26 @@ internal fun nativeColdToolContinuation(
     return messages.dropLast(1) to messages.last()
 }
 
+/** Only prepare a text-only Cold TOOL prefix at Conversation creation. Historical
+ * attachments retain the existing replay path; their URI contents may have changed. */
+internal fun prepareNativeColdToolReplay(
+    history: List<Turn>,
+    userMessage: (Turn) -> Message = { Message.user(it.rawText) },
+): Pair<List<Message>, Message>? {
+    if (history.any { it.images.isNotEmpty() || it.audio.isNotEmpty() }) return null
+    return nativeColdToolContinuation(history, userMessage)
+}
+
+/** The initialMessages end at MODEL(toolCalls), not at the trailing TOOL response.
+ * Match the entire host history (including tool arguments, results and batch order). */
+internal fun matchesPreparedColdToolReplay(
+    preparedHistorySignatures: List<String>?,
+    historySignatures: List<String>,
+    pristineConversation: Boolean,
+    prefixPrewarmed: Boolean,
+): Boolean = pristineConversation && !prefixPrewarmed &&
+    preparedHistorySignatures != null && preparedHistorySignatures == historySignatures
+
 /** Use the public 0.19.1 TOOL-role API; no hand-written <tool_result> wrappers. */
 internal fun nativeToolResponseMessage(results: List<RuntimeToolResult>): Message = Message.tool(
     Contents.of(results.map { Content.ToolResponse(it.name, it.output) })
@@ -564,6 +584,10 @@ class LiteRtRuntime(
     @Volatile
     private var backgroundSinceMs: Long? = null
 
+    /** Scoped to a running host AgentLoop, not to a pending user approval.
+     * All accesses are under mutex; counts allow overlapping scopes for the same session. */
+    private val activeAgentRuns = mutableMapOf<String, Int>()
+
     private val idleScope = kotlinx.coroutines.CoroutineScope(
         kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
     )
@@ -599,6 +623,29 @@ class LiteRtRuntime(
         armIdleTeardown()
     }
 
+    /** Keep only the active session's pending TOOL continuation until the ordinary
+     * idle deadline. AgentLoop returns on approval/finish/pause; cancellation releases
+     * the scope too. No runtime mutex is held while host tools execute. */
+    suspend fun <T> withActiveAgentRun(sessionId: String, block: suspend () -> T): T {
+        mutex.withLock {
+            activeAgentRuns[sessionId] = (activeAgentRuns[sessionId] ?: 0) + 1
+            armIdleTeardown()
+        }
+        try {
+            return block()
+        } finally {
+            withContext(NonCancellable) {
+                mutex.withLock {
+                    val remaining = (activeAgentRuns[sessionId] ?: 1) - 1
+                    if (remaining > 0) activeAgentRuns[sessionId] = remaining
+                    else activeAgentRuns.remove(sessionId)
+                    // An expired background grace can now release the engine immediately.
+                    armIdleTeardown()
+                }
+            }
+        }
+    }
+
     /** Keep checking until every idle engine is retired. A busy reservation or a
      *  pending native stop must not consume the only scheduled idle check. */
     @Synchronized
@@ -616,7 +663,18 @@ class LiteRtRuntime(
                     val backgroundSince = backgroundSinceMs
                     var next = Long.MAX_VALUE
                     loaded?.let { current ->
-                        val wait = idleReleaseWaitMs(current.lastUseAtMs, now, delay, current.pendingStreamOwner != null, backgroundSince)
+                        val activeToolContinuation = shouldRetainToolContinuation(
+                            current.sessionId, current.pendingToolBatch != null, activeAgentRuns.keys,
+                        )
+                        val wait = idleReleaseWaitMs(
+                            current.lastUseAtMs, now, delay, current.pendingStreamOwner != null,
+                            backgroundSince, activeToolContinuation,
+                        )
+                        if (activeToolContinuation && backgroundSince != null && wait > 0L &&
+                            current.pendingStreamOwner == null
+                        ) {
+                            android.util.Log.i("LiteRtRuntime", "perf: idleReleaseDeferred=tool-continuation remainingMs=$wait")
+                        }
                         if (wait == 0L) {
                             val conversationClosed = closeIdleResource("conversation") { current.conversation.close() }
                             val engineClosed = closeIdleResource("engine") { current.engine.close() }
@@ -724,6 +782,10 @@ class LiteRtRuntime(
         var prefixPrewarmed: Boolean = false,
         /** Prefix already installed in a pristine Conversation via initialMessages. */
         var initialHistorySignatures: List<String> = emptyList(),
+        /** Entire host history for a pristine MODEL(toolCalls)-ending initialMessages
+         * prefix. Separate from USER-ending prefixes: the last assistant is only
+         * partially installed in the SDK, and its final TOOL result must be sent once. */
+        var initialColdToolHistorySignatures: List<String>? = null,
         /** Non-null only after the SDK surfaced tool calls and the host has yet to return results. */
         var pendingToolBatch: PendingToolBatch? = null,
         /** Await exact host-history reconciliation before allowing a post-tool Warm append. */
@@ -1048,14 +1110,25 @@ class LiteRtRuntime(
         val selectedHistory = if (prepareColdHistory != null && acceptedWarm == null) {
             prepareColdHistory()
         } else initialTurnHistory
+        // Use the provider's final, cold-budgeted history. For a completed text TOOL
+        // batch, create the Conversation with its real MODEL(toolCalls) prefix instead
+        // of creating an empty Conversation that streamTurns would immediately rebuild.
+        val preparedColdToolReplay by lazy {
+            if (!prefixOnly && warmToolResults.isNotEmpty()) {
+                prepareNativeColdToolReplay(selectedHistory, ::nativeUserMessage)
+            } else null
+        }
         val nativeHistory by lazy {
             if (prefixOnly) requireNotNull(nativePrewarmHistory(selectedHistory)) { "Unsupported history for LiteRT prewarm" }
-            else nativeInitialHistory(selectedHistory, ::nativeUserMessage)
+            else preparedColdToolReplay?.first ?: nativeInitialHistory(selectedHistory, ::nativeUserMessage)
         }
         val nativeInitialMessages by lazy { nativeHistory.orEmpty() }
         val nativeInitialSignatures by lazy {
-            if (nativeHistory == null) emptyList()
+            if (nativeHistory == null || preparedColdToolReplay != null) emptyList()
             else (if (prefixOnly) selectedHistory else selectedHistory.dropLast(1)).map { it.signature }
+        }
+        val nativeColdToolSignatures by lazy {
+            preparedColdToolReplay?.let { selectedHistory.map { turn -> turn.signature } }
         }
         if (prefixOnly) {
             // Validate and materialize replay before closing any existing Conversation.
@@ -1096,6 +1169,7 @@ class LiteRtRuntime(
                 throw t
             }
             current.initialHistorySignatures = nativeInitialSignatures
+            current.initialColdToolHistorySignatures = nativeColdToolSignatures
             current.conversationKey = desiredConversationKey
             current.conversationSpec = desiredConversationSpec
             current.sessionId = sessionId
@@ -1139,6 +1213,7 @@ class LiteRtRuntime(
                         speculativeDecodingEngaged = staged.speculativeDecodingEngaged,
                         backendNote = staged.backendNote,
                         initialHistorySignatures = nativeInitialSignatures,
+                        initialColdToolHistorySignatures = nativeColdToolSignatures,
                         prefixPrewarmed = prefixOnly,
                         pendingStreamOwner = requestId,
                     )
@@ -1200,6 +1275,7 @@ class LiteRtRuntime(
             speculativeDecodingEngaged = effectiveSpeculativeDecoding,
             backendNote = null,
             initialHistorySignatures = nativeInitialSignatures,
+            initialColdToolHistorySignatures = nativeColdToolSignatures,
             prefixPrewarmed = prefixOnly,
             pendingStreamOwner = requestId,
         )
@@ -1458,6 +1534,7 @@ class LiteRtRuntime(
         instance.pendingToolBatch = null
         instance.completedToolTurn = null
         instance.initialHistorySignatures = emptyList() // overwritten by streamTurns for native cold
+        instance.initialColdToolHistorySignatures = null
     }
 
     /**
@@ -1618,17 +1695,25 @@ class LiteRtRuntime(
                     val expectedSignatures = if (history.lastOrNull()?.role == ROLE_USER) {
                         history.dropLast(1).map { it.signature }
                     } else emptyList()
-                    // Reuse a pristine matching native prefix without re-decoding attachments.
+                    // forceCold rejects previously consumed/live KV, not a pristine
+                    // Conversation just created with this exact cold-budgeted TOOL prefix.
+                    val matchingPristineToolReplay = coldToolReplay != null &&
+                        !hasMedia && !mutableMedia && matchesPreparedColdToolReplay(
+                            instance.initialColdToolHistorySignatures, historySignatures,
+                            instance.pristineConversation, instance.prefixPrewarmed,
+                        )
                     val matchingPristine = coldToolReplay == null && history.lastOrNull()?.role == ROLE_USER &&
+                        instance.initialColdToolHistorySignatures == null &&
                         instance.pristineConversation && instance.initialHistorySignatures == expectedSignatures
                     val prewarmHeadroom = if (matchingPristine && instance.prefixPrewarmed && !hasMedia && !mutableMedia) {
                         val occupied = runCatching { instance.conversation.getTokenCount() }.getOrNull()
                         remainingWarmTokens(instance.engineKey.maxNumTokens, occupied,
                             LiteRtTokenEstimator.incrementalInputTokens(history.last().rawText))
                     } else null
-                    val canReusePristine = matchingPristine && (!instance.prefixPrewarmed ||
-                        (prewarmHeadroom != null && prewarmHeadroom >= LiteRtProvider.responseReserveTokens(
-                            instance.engineKey.maxNumTokens, responseReservePercent)))
+                    val canReusePristine = matchingPristineToolReplay ||
+                        (matchingPristine && (!instance.prefixPrewarmed ||
+                            (prewarmHeadroom != null && prewarmHeadroom >= LiteRtProvider.responseReserveTokens(
+                                instance.engineKey.maxNumTokens, responseReservePercent))))
                     if (matchingPristine && instance.prefixPrewarmed && !canReusePristine) {
                         android.util.Log.i("LiteRtRuntime", "perf: prefixPrewarm=miss reason=kv-headroom-or-media")
                     }
@@ -1643,7 +1728,9 @@ class LiteRtRuntime(
                             "streamTurns: Cold recreated; nativeHistory=${nativeHistory?.size ?: -1}",
                         )
                     } else {
-                        if (instance.prefixPrewarmed) {
+                        if (matchingPristineToolReplay) {
+                            android.util.Log.i("LiteRtRuntime", "perf: coldToolReplay=prepared-hit request=$requestId")
+                        } else if (instance.prefixPrewarmed) {
                             android.util.Log.i("LiteRtRuntime", "perf: prefixPrewarm=hit request=$requestId")
                         }
                         android.util.Log.d("LiteRtRuntime", "streamTurns: Cold pristine Conversation with matching prefix")
@@ -1652,7 +1739,7 @@ class LiteRtRuntime(
                     if (coldToolReplay != null) {
                         android.util.Log.i(
                             "LiteRtRuntime",
-                            "streamTurns: Cold native TOOL replay; initialMessages=${nativeHistory?.size ?: 0}",
+                            "streamTurns: Cold native TOOL replay; initialMessages=${coldToolReplay.first.size} reused=$matchingPristineToolReplay",
                         )
                     } else if (nativeHistory == null) {
                         android.util.Log.w("LiteRtRuntime", "streamTurns: unsupported Cold fallback to plain text history")
@@ -1712,6 +1799,7 @@ class LiteRtRuntime(
             // From this point onward native state may have changed, even if a send
             // throws or the user cancels before the first token arrives.
             instance.pristineConversation = false
+            instance.initialColdToolHistorySignatures = null
             val usedPrewarmedPrefix = instance.prefixPrewarmed
             instance.prefixPrewarmed = false
             val sendStartedNs = System.nanoTime()
@@ -2126,6 +2214,14 @@ class LiteRtRuntime(
 
 private const val BACKGROUND_IDLE_RELEASE_GRACE_MS = 2_000L
 
+/** Pending native calls alone are not a reason to keep the GPU allocated: the
+ * agent may have returned to wait for user approval, or another session may be active. */
+internal fun shouldRetainToolContinuation(
+    sessionId: String?,
+    hasPendingToolBatch: Boolean,
+    activeAgentSessions: Set<String>,
+): Boolean = hasPendingToolBatch && sessionId != null && sessionId in activeAgentSessions
+
 /** Zero means due now; a reserved request is checked again without closing its engine. */
 internal fun idleReleaseWaitMs(
     lastUseMs: Long,
@@ -2133,11 +2229,15 @@ internal fun idleReleaseWaitMs(
     timeoutMs: Long,
     reserved: Boolean,
     backgroundSinceMs: Long? = null,
+    activeToolContinuation: Boolean = false,
 ): Long {
     // Zero retention setting disables automatic release, including the background policy.
     if (timeoutMs <= 0L) return Long.MAX_VALUE
     if (reserved) return minOf(timeoutMs, 1000L)
     val idleWait = (timeoutMs - (nowMs - lastUseMs)).coerceAtLeast(0L)
+    // Host tools may need a native TOOL reply in the same Conversation. Suppress
+    // only the shortened background grace, never the configured idle deadline.
+    if (activeToolContinuation) return idleWait
     val backgroundWait = backgroundSinceMs?.let {
         (BACKGROUND_IDLE_RELEASE_GRACE_MS - (nowMs - it)).coerceAtLeast(0L)
     } ?: Long.MAX_VALUE

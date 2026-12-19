@@ -156,6 +156,7 @@ val appModule = module {
             backgroundShellManager = get(),
             draftStore = get(),
             knowledgeRepository = get(),
+            liteRtRuntime = get(),
         )
     }
 
