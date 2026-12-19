@@ -26,6 +26,15 @@ class LiteRtBenchmarkCsvTest {
     }
 
     @Test
+    fun `adaptive mode is retained only when the model supports speculation`() {
+        val model = LiteRtModelDefaults.forModelFile("gemma-4-E2B-it.litertlm")
+        val settings = LiteRtRuntimeSettings(speculativeDecoding = true, adaptiveSpeculativeDecoding = true)
+        assertEquals("ADAPTIVE", LiteRtBenchmarkRunner.resolveConfiguration(model, settings, "GPU", 4096, 4096, true).speculativeMode)
+        assertEquals("OFF", LiteRtBenchmarkRunner.resolveConfiguration(model, settings, "GPU", 4096, 4096, false).speculativeMode)
+        assertEquals("OFF", LiteRtBenchmarkRunner.resolveConfiguration(model, settings.copy(speculativeDecoding = false), "GPU", 4096, 4096, true).speculativeMode)
+    }
+
+    @Test
     fun `benchmark clamps baked context and respects capability gates`() {
         val model = LiteRtModelDefaults.forModelFile("gemma-4-E2B-it.litertlm")
         val settings = LiteRtRuntimeSettings(maxNumTokensOverride = 8192, gpuUseIrModel = true, speculativeDecoding = true)
@@ -61,9 +70,9 @@ class LiteRtBenchmarkCsvTest {
         assertEquals(20.0, result.decodeTps, 0.001)
         assertEquals(12000.0, result.firstInitMs, 0.001)
         assertEquals(5000.0, result.steadyInitMs!!, 0.001)
-        assertEquals(14, result.toCsv("3.2.0").lines().first().split(',').size)
+        assertEquals(18, result.toCsv("3.2.0").lines().first().split(',').size)
         assertEquals(null, result.initToFirstTokenSeconds)
-        assertEquals("init to first token (sec)", result.toCsv("3.2.0").lines().first().split(',').last())
+        assertEquals("init to first token (sec)", result.toCsv("3.2.0").lines().first().split(',')[13])
         assertTrue(result.toCsv("3.2.0").contains("\"Gemma 3 1B-IT\""))
     }
 
@@ -91,6 +100,6 @@ class LiteRtBenchmarkCsvTest {
         )
         val csv = result.toCsv("3.2.0")
         assertTrue(csv.contains("\"'=SUM(1,2)\"\".litertlm\""))
-        assertTrue(csv.lines()[1].endsWith(",")) // no steady init for one run
+        assertTrue(csv.lines()[1].contains("2000.0,,,fixed tokens,")) // no steady init or init-to-first metric
     }
 }

@@ -65,6 +65,7 @@ fun LiteRtBenchmarkTester(
     var prefill by remember { mutableStateOf("256") }
     var decode by remember { mutableStateOf("256") }
     var runCount by remember { mutableStateOf("3") }
+    var realPrompt by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
     var completed by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -141,6 +142,8 @@ fun LiteRtBenchmarkTester(
                             )
                         }
                     }
+                    FilterChip(selected = realPrompt, onClick = { realPrompt = !realPrompt }, label = { Text("实际文本测试") }, enabled = !running)
+                    Text("推测解码启用时自动使用实际文本测试；关闭推测解码后也可选择它进行同条件对比。预填充长度为近似值，结果显示实际 Token 数。")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = prefill, onValueChange = { prefill = it },
@@ -176,14 +179,15 @@ fun LiteRtBenchmarkTester(
                             val actual = stats.runs.map { it.metrics.actualContextTokens }
                                 .filter { it > 0 }.distinct().joinToString("/").ifBlank { "未报告" }
                             Text("上下文：请求 ${config.contextTokens}t · 实际 $actual")
-                            Text("IrModel：${if (config.gpuUseIrModel) "开" else "关"} · 推测解码：${if (config.speculativeDecoding) "开" else "关"}")
+                            Text("IrModel：${if (config.gpuUseIrModel) "开" else "关"} · 推测解码：${config.speculativeMode}")
+                            Text(if (stats.realPrompt) "实际文本测试（非固定 Token）" else "固定 Token 测试")
                             Text("视觉：${config.visionBackend ?: "关"} · 音频：${if (config.audioEnabled) "CPU" else "关"}")
                             if (stats.accelerator != "NPU") {
                                 Text("Top K：${config.topK} · Top P：${config.topP} · Temperature：${config.temperature}")
                             }
                             val penalty = config.decoding
                             Text("重复惩罚：${penalty.repetitionPenalty} · 存在惩罚：${penalty.presencePenalty} · 频率惩罚：${penalty.frequencyPenalty} · 窗口：${penalty.penaltyWindowSize}")
-                            if (penalty.noRepeatNgramSize > 0) Text("N-gram 限制：原生 Benchmark 接口不支持")
+                            if (penalty.noRepeatNgramSize > 0 && !stats.realPrompt) Text("N-gram 限制：固定 Token Benchmark 接口不支持")
                         }
                         Text(stringResource(R.string.litert_benchmark_avg,
                             formatMetric(stats.prefillTps), formatMetric(stats.decodeTps),
@@ -198,6 +202,7 @@ fun LiteRtBenchmarkTester(
                                 formatMetric(run.metrics.lastDecodeTokensPerSecond),
                                 formatMetric(run.metrics.timeToFirstTokenInSecond)))
                         }
+                        if (stats.realPrompt) Text("实际预填充 / 生成 Token：${stats.runs.joinToString { "${it.metrics.lastPrefillTokenCount}/${it.metrics.lastDecodeTokenCount}" }}")
                         if (exported) Text(stringResource(R.string.litert_benchmark_exported))
                     }
                 }
@@ -223,6 +228,7 @@ fun LiteRtBenchmarkTester(
                             val decodeCount = d ?: return@TextButton
                             val repeatCount = n ?: return@TextButton
                             val selectedAccelerator = accelerator
+                            val selectedRealPrompt = realPrompt
                             running = true
                             completed = 0
                             error = null
@@ -236,6 +242,7 @@ fun LiteRtBenchmarkTester(
                                         prefillTokens = prefillCount,
                                         decodeTokens = decodeCount,
                                         runCount = repeatCount,
+                                        realPrompt = selectedRealPrompt,
                                         onProgress = { count ->
                                             withContext(Dispatchers.Main) { completed = count }
                                         },

@@ -573,6 +573,7 @@ class LiteRtProvider(
                 supportImage = effectiveSupportImage,
                 supportAudio = effectiveSupportAudio,
                 speculativeDecoding = runtimeSettings.speculativeDecoding,
+                adaptiveSpeculativeDecoding = runtimeSettings.adaptiveSpeculativeDecoding,
                 gpuUseIrModel = runtimeSettings.gpuUseIrModel,
                 visionAccelerator = config.visionAccelerator ?: "gpu",
                 systemInstructionText = combinedSystem.ifBlank { null },

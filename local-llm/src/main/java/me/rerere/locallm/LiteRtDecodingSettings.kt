@@ -2,6 +2,8 @@ package me.rerere.locallm
 
 import com.google.ai.edge.litertlm.NoRepeatNgramConfig
 import com.google.ai.edge.litertlm.RepetitionPenaltyConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingConfig
+import com.google.ai.edge.litertlm.SpeculativeDecodingMode
 
 /** Per-request native decoding controls; not part of the Engine or Conversation identity. */
 data class LiteRtDecodingSettings(
@@ -37,3 +39,11 @@ data class LiteRtDecodingSettings(
             windowSize = ngramWindowSize,
         )
 }
+
+/** Preserve legacy OFF/ON and the SDK default lossless acceptance. */
+internal fun nativeSpeculativeConfig(enabled: Boolean, adaptive: Boolean): SpeculativeDecodingConfig =
+    SpeculativeDecodingConfig(mode = when {
+        !enabled -> SpeculativeDecodingMode.OFF
+        adaptive -> SpeculativeDecodingMode.ADAPTIVE
+        else -> SpeculativeDecodingMode.ON
+    })

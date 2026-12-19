@@ -40,6 +40,7 @@ data class LiteRtRuntimeSettings(
     val audioEnabled: Boolean = true,
     val visionEnabled: Boolean = true,
     val gpuUseIrModel: Boolean = false,
+    val adaptiveSpeculativeDecoding: Boolean = false,
 )
 
 /**
@@ -255,6 +256,7 @@ class LocalRuntimePreferences(private val context: Context) {
                 idleTeardownSeconds = resolveIdleTeardownSeconds(values[idleTeardownSecondsKey(runtime)], values[idleTeardownMinutesKey(runtime)]),
                 constrainedDecoding = values[constrainedDecodingKey(runtime)] ?: true,
                 speculativeDecoding = values[speculativeDecodingKey(runtime)] ?: false,
+                adaptiveSpeculativeDecoding = values[adaptiveSpeculativeDecodingKey(runtime)] ?: false,
                 audioEnabled = values[audioEnabledKey(runtime)] ?: true,
                 visionEnabled = values[visionEnabledKey(runtime)] ?: true,
                 gpuUseIrModel = values[gpuUseIrModelKey(runtime)] ?: false,
@@ -293,6 +295,7 @@ class LocalRuntimePreferences(private val context: Context) {
             values.remove(idleTeardownMinutesKey(runtime))
             values[constrainedDecodingKey(runtime)] = settings.constrainedDecoding
             values[speculativeDecodingKey(runtime)] = settings.speculativeDecoding
+            values[adaptiveSpeculativeDecodingKey(runtime)] = settings.speculativeDecoding && settings.adaptiveSpeculativeDecoding
             values[audioEnabledKey(runtime)] = settings.audioEnabled
             values[visionEnabledKey(runtime)] = settings.visionEnabled
             values[gpuUseIrModelKey(runtime)] = settings.gpuUseIrModel
@@ -316,6 +319,9 @@ class LocalRuntimePreferences(private val context: Context) {
 
     private fun speculativeDecodingKey(runtime: LocalRuntime) =
         booleanPreferencesKey("speculative_decoding_${runtime.displayName}")
+
+    private fun adaptiveSpeculativeDecodingKey(runtime: LocalRuntime) =
+        booleanPreferencesKey("adaptive_speculative_decoding_${runtime.displayName}")
 
     private fun constrainedDecodingKey(runtime: LocalRuntime) =
         booleanPreferencesKey("constrained_decoding_${runtime.displayName}")

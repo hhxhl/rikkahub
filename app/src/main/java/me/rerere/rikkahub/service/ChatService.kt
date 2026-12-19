@@ -360,6 +360,9 @@ class ChatService(
         val version = localPrewarmVersion.incrementAndGet()
         appScope.launch(Dispatchers.IO) {
             try {
+                // Let rapid navigation settle while independent engine-only preload starts.
+                // Never delay a real question or cancel native initialization.
+                kotlinx.coroutines.delay(650)
                 localPrewarmMutex.withLock {
                     if (localPrewarmVersion.get() != version || !isVisible()) return@withLock
                     withLoadedSession(conversationId) { session ->

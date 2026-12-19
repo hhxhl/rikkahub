@@ -2,6 +2,10 @@ package me.rerere.locallm.litert
 
 import android.content.Context
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.BenchmarkInfo
+import com.google.ai.edge.litertlm.Engine
+import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.ExperimentalApi
 import com.google.ai.edge.litertlm.ExperimentalFlags
 import com.google.ai.edge.litertlm.ModelInfo
@@ -16,6 +20,7 @@ import me.rerere.locallm.LocalRuntime
 import me.rerere.locallm.LocalRuntimePreferences
 import me.rerere.locallm.LiteRtRuntimeSettings
 import me.rerere.locallm.LiteRtDecodingSettings
+import me.rerere.locallm.nativeSpeculativeConfig
 
 /** Standalone LiteRT-LM benchmark; never uses the chat Engine/Conversation. */
 class LiteRtBenchmarkRunner(
@@ -48,6 +53,7 @@ class LiteRtBenchmarkRunner(
             },
             audioEnabled = settings.audioEnabled && config.supportsAudio,
             speculativeDecoding = settings.speculativeDecoding && fileSupportsSpeculativeDecoding,
+            adaptiveSpeculativeDecoding = settings.speculativeDecoding && fileSupportsSpeculativeDecoding && settings.adaptiveSpeculativeDecoding,
             gpuUseIrModel = LiteRtRuntime.effectiveGpuIrModel(settings.gpuUseIrModel, accelerator),
             topK = config.topK,
             topP = config.topP,
@@ -67,7 +73,14 @@ class LiteRtBenchmarkRunner(
         val topP: Double,
         val temperature: Double,
         val decoding: LiteRtDecodingSettings,
-    )
+        val adaptiveSpeculativeDecoding: Boolean = false,
+    ) {
+        val speculativeMode: String get() = when {
+            !speculativeDecoding -> "OFF"
+            adaptiveSpeculativeDecoding -> "ADAPTIVE"
+            else -> "ON"
+        }
+    }
 
     /** Public benchmark snapshot without exposing LiteRT-LM SDK types to the app module. */
     data class Metrics(
@@ -92,6 +105,7 @@ class LiteRtBenchmarkRunner(
         val finishedAtMs: Long,
         val runs: List<Run>,
         val configuration: Configuration? = null,
+        val realPrompt: Boolean = false,
     ) {
         val prefillTps: Double get() = runs.map { it.metrics.lastPrefillTokensPerSecond }.average()
         val decodeTps: Double get() = runs.map { it.metrics.lastDecodeTokensPerSecond }.average()
@@ -109,7 +123,8 @@ class LiteRtBenchmarkRunner(
                 "prefill tokens count", "decode tokens count", "runs count", "app version",
                 "prefill speed (tokens/sec)", "decode speed (tokens/sec)",
                 "time to first token (sec)", "first init time (ms)", "steady init time (ms)",
-                "init to first token (sec)",
+                "init to first token (sec)", "benchmark type", "speculative mode",
+                "actual prefill tokens (avg)", "actual decode tokens (avg)",
             ).joinToString(",")
             val row = listOf(
                 startedAtMs.toString(), finishedAtMs.toString(), csvCell(modelName),
@@ -118,6 +133,9 @@ class LiteRtBenchmarkRunner(
                 prefillTps.toString(), decodeTps.toString(), ttftSeconds.toString(),
                 firstInitMs.toString(), steadyInitMs?.toString().orEmpty(),
                 initToFirstTokenSeconds?.toString().orEmpty(),
+                if (realPrompt) "real prompt" else "fixed tokens", configuration?.speculativeMode.orEmpty(),
+                runs.map { it.metrics.lastPrefillTokenCount }.average().toString(),
+                runs.map { it.metrics.lastDecodeTokenCount }.average().toString(),
             ).joinToString(",")
             return "$header\n$row\n"
         }
@@ -130,6 +148,7 @@ class LiteRtBenchmarkRunner(
         prefillTokens: Int = 256,
         decodeTokens: Int = 256,
         runCount: Int = 3,
+        realPrompt: Boolean = false,
         onProgress: suspend (Int) -> Unit = {},
     ): Result = withContext(Dispatchers.IO) {
         require(prefillTokens in 1..8192) { "Prefill tokens must be between 1 and 8192" }
@@ -156,6 +175,9 @@ class LiteRtBenchmarkRunner(
         val configuration = resolveConfiguration(
             config, settings, accelerator, limits.ceiling, limits.defaultTokens, fileSupportsSpec,
         )
+        // Native fixed-token benchmark prohibits ON/ADAPTIVE. Use an actual bounded
+        // conversation for MTP, also selectable with OFF to compare an identical prompt.
+        val useRealPrompt = realPrompt || configuration.speculativeDecoding
         val contextTokens = configuration.contextTokens
         require(prefillTokens.toLong() + decodeTokens + 32L <= contextTokens) {
             "Prefill + decode + 32 must fit the configured $contextTokens-token context"
@@ -188,14 +210,16 @@ class LiteRtBenchmarkRunner(
                     currentCoroutineContext().ensureActive()
                     // This call creates and releases native benchmark resources itself.
                     val previousIrModel = ExperimentalFlags.gpuUseIrModel
-                    val previousSpec = ExperimentalFlags.enableSpeculativeDecoding
                     val previousConstraint = ExperimentalFlags.enableConversationConstrainedDecoding
+                    val previousBenchmark = ExperimentalFlags.enableBenchmark
                     ExperimentalFlags.gpuUseIrModel = configuration.gpuUseIrModel
-                    ExperimentalFlags.enableSpeculativeDecoding = configuration.speculativeDecoding
-                    // Native benchmark has no tool declarations or real chat prompt.
+                    // Both benchmark paths run without tools.
                     ExperimentalFlags.enableConversationConstrainedDecoding = false
                     val info = try {
-                        benchmark(
+                        if (useRealPrompt) {
+                            ExperimentalFlags.enableBenchmark = true
+                            benchmarkRealPrompt(modelPath, backend, visionBackend, audioBackend, cache, configuration, sampler, prefillTokens, decodeTokens)
+                        } else benchmark(
                             modelPath = modelPath,
                             backend = backend,
                             visionBackend = visionBackend,
@@ -206,10 +230,11 @@ class LiteRtBenchmarkRunner(
                             maxNumTokens = contextTokens,
                             samplerConfig = sampler,
                             repetitionPenaltyConfig = configuration.decoding.nativePenalty(),
+                            speculativeDecodingConfig = nativeSpeculativeConfig(false, false),
                         )
                     } finally {
                         ExperimentalFlags.gpuUseIrModel = previousIrModel
-                        ExperimentalFlags.enableSpeculativeDecoding = previousSpec
+                        ExperimentalFlags.enableBenchmark = previousBenchmark
                         ExperimentalFlags.enableConversationConstrainedDecoding = previousConstraint
                     }
                     android.util.Log.i("LiteRtRuntime", "benchmark: run=${index + 1} requestedContext=$contextTokens actualContext=${info.maxNumTokens} initToFirstTokenSeconds=${info.initToFirstTokenTimeInSecond}")
@@ -236,10 +261,50 @@ class LiteRtBenchmarkRunner(
                     finishedAtMs = System.currentTimeMillis(),
                     runs = results,
                     configuration = configuration,
+                    realPrompt = useRealPrompt,
                 )
             } finally {
                 // Do not remove the model's normal compiled cache or local files.
                 cache.deleteRecursively()
+            }
+        }
+    }
+
+    @OptIn(ExperimentalApi::class)
+    private fun benchmarkRealPrompt(
+        modelPath: String,
+        backend: Backend,
+        visionBackend: Backend?,
+        audioBackend: Backend?,
+        cache: File,
+        configuration: Configuration,
+        sampler: SamplerConfig?,
+        prefillTokens: Int,
+        decodeTokens: Int,
+    ): BenchmarkInfo {
+        // No synthetic token padding in this mode. This is a repeatable text workload,
+        // so the requested prefill size is approximate; report native measured counts.
+        val passage = "A mobile application should balance responsiveness, memory use, battery life, and privacy. Local inference may load model weights once and reuse a conversation between requests. Performance varies with hardware, context length, and workload. "
+        val prompt = passage.repeat((prefillTokens / 50).coerceAtLeast(0)) +
+            "\nExplain the trade-offs of local language models in practical Android applications. Give a detailed, structured answer."
+        return Engine(EngineConfig(
+            modelPath = modelPath,
+            backend = backend,
+            visionBackend = visionBackend,
+            audioBackend = audioBackend,
+            cacheDir = cache.absolutePath,
+            maxNumTokens = configuration.contextTokens,
+            speculativeDecodingConfig = nativeSpeculativeConfig(configuration.speculativeDecoding, configuration.adaptiveSpeculativeDecoding),
+        )).use { engine ->
+            engine.initialize()
+            engine.createConversation(ConversationConfig(samplerConfig = sampler, automaticToolCalling = false)).use { conversation ->
+                conversation.sendMessage(
+                    prompt,
+                    repetitionPenaltyConfig = configuration.decoding.nativePenalty(),
+                    noRepeatNgramConfig = configuration.decoding.nativeNgram(),
+                    maxOutputToken = decodeTokens,
+                )
+                conversation.getBenchmarkInfo()
             }
         }
     }

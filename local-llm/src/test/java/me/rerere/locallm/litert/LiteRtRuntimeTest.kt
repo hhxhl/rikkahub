@@ -24,6 +24,14 @@ import org.junit.Test
  * the text-only retry and waste an init attempt. Both cost user-visible failures.
  */
 class LiteRtRuntimeTest {
+    @Test
+    fun `speculative config preserves OFF ON and makes adaptive explicit`() {
+        assertEquals(com.google.ai.edge.litertlm.SpeculativeDecodingMode.OFF, me.rerere.locallm.nativeSpeculativeConfig(false, true).mode)
+        assertEquals(com.google.ai.edge.litertlm.SpeculativeDecodingMode.ON, me.rerere.locallm.nativeSpeculativeConfig(true, false).mode)
+        assertEquals(com.google.ai.edge.litertlm.SpeculativeDecodingMode.ADAPTIVE, me.rerere.locallm.nativeSpeculativeConfig(true, true).mode)
+        assertFalse(me.rerere.locallm.LiteRtRuntimeSettings().adaptiveSpeculativeDecoding)
+    }
+
 
     @Test
     fun `independent SDK tool chunks preserve all calls and unique ordered IDs`() {

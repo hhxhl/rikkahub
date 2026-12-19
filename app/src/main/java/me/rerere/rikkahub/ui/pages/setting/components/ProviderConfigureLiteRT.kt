@@ -149,6 +149,7 @@ fun ProviderConfigureLiteRT(
     var visionEnabled by remember(runSettings) { mutableStateOf(runSettings?.visionEnabled ?: true) }
     var audioEnabled by remember(runSettings) { mutableStateOf(runSettings?.audioEnabled ?: true) }
     var speculativeDecoding by remember(runSettings) { mutableStateOf(runSettings?.speculativeDecoding ?: false) }
+    var adaptiveSpeculativeDecoding by remember(runSettings) { mutableStateOf(runSettings?.adaptiveSpeculativeDecoding ?: false) }
     var gpuUseIrModel by remember(runSettings) { mutableStateOf(runSettings?.gpuUseIrModel ?: false) }
     var constrainedDecoding by remember(runSettings) { mutableStateOf(runSettings?.constrainedDecoding ?: true) }
     var idleSecondsField by remember(runSettings) { mutableStateOf((runSettings?.idleTeardownSeconds ?: DEFAULT_IDLE_TEARDOWN_SECONDS).toString()) }
@@ -344,12 +345,23 @@ fun ProviderConfigureLiteRT(
                 Switch(checked = audioEnabled, onCheckedChange = { audioEnabled = it }, enabled = !busy && runSettings != null)
             }
             HorizontalDivider()
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("推测解码", style = MaterialTheme.typography.titleSmall)
-                    Text("模型支持时加速 Token 生成，可能增加初始化耗时和内存占用。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("推测解码", style = MaterialTheme.typography.titleSmall)
+                Text("模型支持时加速 Token 生成，可能增加初始化耗时和内存占用。自适应模式根据实测效果决定是否推测，部分后端等同于开启。", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !speculativeDecoding, onClick = {
+                        speculativeDecoding = false
+                        adaptiveSpeculativeDecoding = false
+                    }, label = { Text("关闭") }, enabled = !busy && runSettings != null)
+                    FilterChip(selected = speculativeDecoding && !adaptiveSpeculativeDecoding, onClick = {
+                        speculativeDecoding = true
+                        adaptiveSpeculativeDecoding = false
+                    }, label = { Text("开启") }, enabled = !busy && runSettings != null)
+                    FilterChip(selected = speculativeDecoding && adaptiveSpeculativeDecoding, onClick = {
+                        speculativeDecoding = true
+                        adaptiveSpeculativeDecoding = true
+                    }, label = { Text("自适应") }, enabled = !busy && runSettings != null)
                 }
-                Switch(checked = speculativeDecoding, onCheckedChange = { speculativeDecoding = it }, enabled = !busy && runSettings != null)
             }
             HorizontalDivider()
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -474,6 +486,7 @@ fun ProviderConfigureLiteRT(
                         val contextChanged = runSettings?.maxNumTokensOverride != tokens
                         val engineChanged = contextChanged || runSettings?.visionEnabled != visionEnabled ||
                             runSettings?.audioEnabled != audioEnabled || runSettings?.speculativeDecoding != speculativeDecoding ||
+                            runSettings?.adaptiveSpeculativeDecoding != adaptiveSpeculativeDecoding ||
                             runSettings?.gpuUseIrModel != gpuUseIrModel
                         prefs.setLiteRtRuntimeSettings(
                             LocalRuntime.LiteRT,
@@ -485,6 +498,7 @@ fun ProviderConfigureLiteRT(
                                 toolBudgetPercent = toolBudgetPercent,
                                 constrainedDecoding = constrainedDecoding,
                                 speculativeDecoding = speculativeDecoding,
+                                adaptiveSpeculativeDecoding = speculativeDecoding && adaptiveSpeculativeDecoding,
                                 gpuUseIrModel = gpuUseIrModel,
                                 audioEnabled = audioEnabled,
                                 visionEnabled = visionEnabled,

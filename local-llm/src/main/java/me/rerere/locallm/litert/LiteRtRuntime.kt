@@ -59,6 +59,7 @@ import me.rerere.locallm.DEFAULT_IDLE_TEARDOWN_SECONDS
 import java.util.concurrent.TimeUnit
 import me.rerere.locallm.LocalRuntime
 import me.rerere.locallm.LocalRuntimePreferences
+import me.rerere.locallm.nativeSpeculativeConfig
 
 /** Role labels used in [Turn] signatures. Kept as plain strings so [turnSignature] is a
  *  pure function the provider and the runtime can both call without sharing an enum. */
@@ -645,6 +646,7 @@ class LiteRtRuntime(
         val supportImage: Boolean,
         val supportAudio: Boolean,
         val speculativeDecoding: Boolean,
+        val adaptiveSpeculativeDecoding: Boolean,
         val gpuUseIrModel: Boolean,
         /** Per-model vision-backend choice. Mirrors Gallery's `ConfigKeys.VISION_ACCELERATOR`
          *  field. "gpu" / "cpu" / "npu". Default "gpu" matches Gallery's default; null
@@ -750,6 +752,7 @@ class LiteRtRuntime(
         visionAccelerator: String = "gpu",
         speculativeDecoding: Boolean = false,
         gpuUseIrModel: Boolean = false,
+        adaptiveSpeculativeDecoding: Boolean = false,
         isCurrent: () -> Boolean = { true },
     ): PreloadResult = mutex.withLock {
         if (!isCurrent()) return@withLock PreloadResult.FAILED
@@ -770,6 +773,7 @@ class LiteRtRuntime(
             supportImage = supportImage,
             supportAudio = supportAudio,
             speculativeDecoding = speculativeDecoding && fileSupportsSpec,
+            adaptiveSpeculativeDecoding = speculativeDecoding && fileSupportsSpec && adaptiveSpeculativeDecoding,
             gpuUseIrModel = effectiveGpuIrModel(gpuUseIrModel, accel),
             visionAccelerator = visionAccelerator,
         )
@@ -927,6 +931,7 @@ class LiteRtRuntime(
         responseReservePercent: Int = 25,
         prefixOnly: Boolean = false,
         sessionId: String? = null,
+        adaptiveSpeculativeDecoding: Boolean = false,
         isPrewarmCurrent: () -> Boolean = { true },
     ): LoadOutcome = mutex.withLock {
         if (prefixOnly && !isPrewarmCurrent()) throw CancellationException("Superseded LiteRT prewarm")
@@ -953,6 +958,7 @@ class LiteRtRuntime(
             supportImage = supportImage,
             supportAudio = supportAudio,
             speculativeDecoding = effectiveSpeculativeDecoding,
+            adaptiveSpeculativeDecoding = effectiveSpeculativeDecoding && adaptiveSpeculativeDecoding,
             gpuUseIrModel = effectiveGpuIrModel(gpuUseIrModel, accel),
             visionAccelerator = visionAccelerator,
         )
@@ -1165,6 +1171,8 @@ class LiteRtRuntime(
             tryLoadWithBackend(
                 desiredEngineKey, accel, desiredConversationSpec, nativeInitialMessages,
                 prefixOnly = prefixOnly,
+                isPrewarmCurrent = isPrewarmCurrent,
+                fileSupportsSpeculativeDecoding = supportsSpeculativeDecoding,
             )
         } catch (t: Throwable) {
             throw classifyEngineError(modelPath, t)
@@ -1224,7 +1232,7 @@ class LiteRtRuntime(
          *  model file. */
         val fileSupportsSpeculativeDecoding: Boolean,
         /** True iff the caller requested speculative decoding AND the file supports it
-         *  AND the SDK's experimental flag was set during engine init. */
+         *  AND the SDK was configured with a non-OFF mode during engine init. */
         val speculativeDecodingEngaged: Boolean,
         /** Non-null only for a verified warm request with enough live KV headroom. */
         val warmRemainingTokens: Int? = null,
@@ -1236,7 +1244,7 @@ class LiteRtRuntime(
      * Mirrors Gallery's `LlmChatModelHelper.initialize()`:
      *   - EngineConfig with explicit `maxNumTokens`
      *   - `cacheDir` only when modelPath sits in `/data/local/tmp`
-     *   - the `enableSpeculativeDecoding` flag dance around construct + initialize
+     *   - explicit per-engine speculative decoding mode
      */
     @OptIn(ExperimentalApi::class)
     private suspend fun tryLoadWithBackend(
@@ -1245,8 +1253,24 @@ class LiteRtRuntime(
         conversationSpec: ConversationSpec,
         initialMessages: List<Message> = emptyList(),
         prefixOnly: Boolean = false,
+        isPrewarmCurrent: () -> Boolean,
+        fileSupportsSpeculativeDecoding: Boolean,
     ): LoadResult {
         val engine = createEngineWithBackend(engineKey, accel)
+        // Do not prefill a conversation that became obsolete during slow native init.
+        // A newer request can consume this useful staged engine under the same mutex.
+        if (prefixOnly && !isPrewarmCurrent()) {
+            preloaded = PreloadedEngine(
+                engineKey = engineKey,
+                engine = engine,
+                fileSupportsSpeculativeDecoding = fileSupportsSpeculativeDecoding,
+                speculativeDecodingEngaged = engineKey.speculativeDecoding,
+            )
+            publishBackendStatus()
+            armIdleTeardown()
+            android.util.Log.i("LiteRtRuntime", "perf: prefixPrewarm=skipped reason=superseded-after-engine-init engine=staged")
+            throw CancellationException("Superseded LiteRT prewarm")
+        }
         val conv = try {
             createConversationWithFlags(
                 engine = engine,
@@ -1292,6 +1316,7 @@ class LiteRtRuntime(
             visionBackend = visionBackend,
             audioBackend = audioBackend,
             maxNumTokens = engineKey.maxNumTokens,
+            speculativeDecodingConfig = nativeSpeculativeConfig(engineKey.speculativeDecoding, engineKey.adaptiveSpeculativeDecoding),
             cacheDir = if (engineKey.modelPath.startsWith("/data/local/tmp"))
                 context.getExternalFilesDir(null)?.absolutePath
             else null,
@@ -1302,8 +1327,6 @@ class LiteRtRuntime(
             // Normal chat does not collect BenchmarkInfo. The standalone benchmark()
             // uses its own native handle under the same runtime mutex.
             ExperimentalFlags.enableBenchmark = false
-            // The speculative-decoding flag is temporary and reset after initialize().
-            ExperimentalFlags.enableSpeculativeDecoding = engineKey.speculativeDecoding
             val previousIrModel = ExperimentalFlags.gpuUseIrModel
             ExperimentalFlags.gpuUseIrModel = engineKey.gpuUseIrModel
             val e = try {
@@ -1314,7 +1337,7 @@ class LiteRtRuntime(
                         android.util.Log.i(
                             "LiteRtRuntime",
                             "perf: engineInitMs=${(System.nanoTime() - initStartedNs) / 1_000_000L} " +
-                                "accelerator=$accel model=${File(engineKey.modelPath).name} gpuUseIrModel=${engineKey.gpuUseIrModel}",
+                                "accelerator=$accel model=${File(engineKey.modelPath).name} gpuUseIrModel=${engineKey.gpuUseIrModel} specDecodingMode=${engineConfig.speculativeDecodingConfig?.mode}",
                         )
                     } catch (t: Throwable) {
                         // Close the partially-constructed engine to release its native
@@ -1324,7 +1347,6 @@ class LiteRtRuntime(
                     }
                 }
             } finally {
-                ExperimentalFlags.enableSpeculativeDecoding = false
                 ExperimentalFlags.gpuUseIrModel = previousIrModel
             }
             e
