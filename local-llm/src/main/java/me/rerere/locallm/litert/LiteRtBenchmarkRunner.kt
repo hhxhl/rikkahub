@@ -37,6 +37,7 @@ class LiteRtBenchmarkRunner(
             ceiling: Int?,
             defaultTokens: Int?,
             fileSupportsSpeculativeDecoding: Boolean,
+            hardware: LiteRtModelHardware? = null,
         ): Configuration = Configuration(
             contextTokens = LiteRtProvider.configuredContextTokens(
                 config, ceiling, settings.maxNumTokensOverride, defaultTokens,
@@ -44,13 +45,15 @@ class LiteRtBenchmarkRunner(
             visionBackend = config.visionAccelerator?.takeIf {
                 settings.visionEnabled && config.supportsImage
             }?.let {
-                when (it) {
+                val preferred = when (it) {
                     "cpu" -> "CPU"
                     "npu", "tpu" -> "NPU"
                     else -> "GPU"
                 }
+                hardware?.visionBackend(preferred) ?: preferred
             },
             audioEnabled = settings.audioEnabled && config.supportsAudio,
+            audioBackend = if (settings.audioEnabled && config.supportsAudio) hardware?.audioBackend() ?: "CPU" else null,
             speculativeDecoding = settings.speculativeDecoding && fileSupportsSpeculativeDecoding,
             adaptiveSpeculativeDecoding = settings.speculativeDecoding && fileSupportsSpeculativeDecoding && settings.adaptiveSpeculativeDecoding,
             gpuUseIrModel = LiteRtRuntime.effectiveGpuIrModel(settings.gpuUseIrModel, accelerator),
@@ -73,6 +76,7 @@ class LiteRtBenchmarkRunner(
         val temperature: Double,
         val decoding: LiteRtDecodingSettings,
         val adaptiveSpeculativeDecoding: Boolean = false,
+        val audioBackend: String? = if (audioEnabled) "CPU" else null,
     ) {
         val speculativeMode: String get() = when {
             !speculativeDecoding -> "OFF"
@@ -161,13 +165,15 @@ class LiteRtBenchmarkRunner(
         require(modelFile.isFile) { "Model file does not exist: $modelId" }
         // Reuse the chat allocator, including the baked-file ceiling and dynamic
         // context override. The 0.20.0 benchmark API accepts maxNumTokens explicitly.
+        val hardware = LiteRtModelMetadata.hardwareInfo(modelFile)
+        hardware?.requireTextBackend(accelerator)
         val config = LiteRtModelMetadata.runtimeConfig(modelFile, modelId)
         val limits = LiteRtModelFile.resolveContextLimits(modelFile, modelId, config)
         val settings = preferences.liteRtRuntimeSettings(LocalRuntime.LiteRT)
         val fileSupportsSpec = settings.speculativeDecoding &&
             LiteRtModelMetadata.supportsSpeculativeDecoding(modelFile)
         val configuration = resolveConfiguration(
-            config, settings, accelerator, limits.ceiling, limits.defaultTokens, fileSupportsSpec,
+            config, settings, accelerator, limits.ceiling, limits.defaultTokens, fileSupportsSpec, hardware,
         )
         // Native fixed-token benchmark prohibits ON/ADAPTIVE. Use an actual bounded
         // conversation for MTP, also selectable with OFF to compare an identical prompt.
@@ -192,7 +198,7 @@ class LiteRtBenchmarkRunner(
                 }
                 val backend = backendFor(accelerator)
                 val visionBackend = configuration.visionBackend?.let(::backendFor)
-                val audioBackend = if (configuration.audioEnabled) Backend.CPU() else null
+                val audioBackend = configuration.audioBackend?.let(::backendFor)
                 val sampler = if (accelerator == "NPU") null else SamplerConfig(
                     topK = configuration.topK,
                     topP = configuration.topP,

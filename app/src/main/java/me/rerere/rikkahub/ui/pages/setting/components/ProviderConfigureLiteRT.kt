@@ -28,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,6 +61,7 @@ import me.rerere.locallm.ModelInstall
 import me.rerere.locallm.litert.EmbeddingBackend
 import me.rerere.locallm.litert.LiteRtCatalog
 import me.rerere.locallm.litert.LiteRtModelMetadata
+import me.rerere.locallm.litert.LiteRtModelHardware
 import me.rerere.locallm.litert.LiteRtRuntime
 import me.rerere.rikkahub.data.datastore.SettingsStore
 import me.rerere.rikkahub.ui.context.LocalToaster
@@ -165,6 +167,20 @@ fun ProviderConfigureLiteRT(
     var statusSection by remember { mutableStateOf<LiteRtConfigSection?>(null) }
     var showUrlInput by rememberSaveable { mutableStateOf(false) }
     var transferProgress by remember { mutableStateOf<Float?>(null) }
+
+    // ModelInfo reads the file, not the engine. Inspect on IO and refresh after
+    // imports/removals. The shared fingerprint cache keeps repeated reads cheap.
+    val hardwareByModel by produceState<Map<String, LiteRtModelHardware?>>(emptyMap(), installed, busy) {
+        if (!busy) {
+            value = emptyMap()
+            for ((modelId, path) in installed) {
+                val info = withContext(Dispatchers.IO) {
+                    LiteRtModelMetadata.hardwareInfo(File(path))
+                }
+                value = value + (modelId to info)
+            }
+        }
+    }
 
     /** Register only after the file exists and has passed the LiteRT-LM magic check. */
     suspend fun registerModel(file: File) {
@@ -542,6 +558,15 @@ fun ProviderConfigureLiteRT(
                 Text("尚未导入模型", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             provider.models.forEach { model ->
+                val hardware = hardwareByModel[model.modelId]
+                val metadataReady = model.modelId in hardwareByModel
+                val isEmbedding = model.type == me.rerere.ai.provider.ModelType.EMBEDDING
+                val selectedBackend = if (isEmbedding) {
+                    EmbeddingBackend.fromStored(modelAccelerators[model.modelId]).name
+                } else {
+                    modelAccelerators[model.modelId]?.takeIf { it in listOf("CPU", "GPU", "NPU") }
+                        ?: hardware?.defaultTextBackend() ?: "GPU"
+                }
                 HorizontalDivider()
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -565,6 +590,25 @@ fun ProviderConfigureLiteRT(
                         }
                         if (model.modelId !in installed) {
                             Text("文件未登记；请重新导入模型")
+                        } else if (hardware != null) {
+                            val details = buildList {
+                                if (hardware.text.backends.isNotEmpty()) add("文本：${hardware.text.backends.joinToString("/")}")
+                                hardware.vision?.backends?.takeIf { it.isNotEmpty() }?.let { add("视觉：${it.joinToString("/")}") }
+                                hardware.audio?.backends?.takeIf { it.isNotEmpty() }?.let { add("音频：${it.joinToString("/")}") }
+                                hardware.text.npuBrand?.let { add("NPU：$it${hardware.text.socName?.let { soc -> " ($soc)" }.orEmpty()}") }
+                                hardware.minRuntimeVersion?.let { add("最低 LiteRT-LM：$it") }
+                            }
+                            if (details.isNotEmpty()) Text(
+                                details.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            hardware.textBackendIssue(selectedBackend)?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
+                            if (selectedBackend == "NPU" && hardware.text.backends == listOf("CPU", "GPU")) {
+                                Text("模型未报告 NPU 支持，需实机验证", style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                     }
                     TextButton(
@@ -602,8 +646,8 @@ fun ProviderConfigureLiteRT(
                         },
                     ) { Text("移除") }
                 }
-                if (model.type == me.rerere.ai.provider.ModelType.EMBEDDING) {
-                    val backend = EmbeddingBackend.fromStored(modelAccelerators[model.modelId])
+                if (isEmbedding) {
+                    val backend = EmbeddingBackend.fromStored(selectedBackend)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -620,14 +664,16 @@ fun ProviderConfigureLiteRT(
                                     }
                                 },
                                 label = { Text(choice.name) },
-                                enabled = !busy && model.modelId in installed,
+                                enabled = !busy && metadataReady && model.modelId in installed &&
+                                    hardware?.textBackendIssue(choice.name) == null,
                             )
                         }
                     }
                     var testText by remember(model.id) { mutableStateOf("如何远程访问家庭网络？") }
                     OutlinedTextField(value = testText, onValueChange = { testText = it }, label = { Text("测试文本") }, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(enabled = !busy && model.modelId in installed && testText.isNotBlank(), onClick = {
+                        TextButton(enabled = !busy && metadataReady && model.modelId in installed && testText.isNotBlank() &&
+                            hardware?.textBackendIssue(selectedBackend) == null, onClick = {
                             submit(LiteRtConfigSection.MODELS) {
                                 val path = checkNotNull(installed[model.modelId])
                                 val start = android.os.SystemClock.elapsedRealtime()
@@ -649,7 +695,7 @@ fun ProviderConfigureLiteRT(
                     Text("推理后端", style = MaterialTheme.typography.bodySmall)
                     listOf("CPU", "GPU", "NPU").forEach { backend ->
                         FilterChip(
-                            selected = (modelAccelerators[model.modelId] ?: "GPU") == backend,
+                            selected = selectedBackend == backend,
                             onClick = {
                                 submit(LiteRtConfigSection.RUNTIME) {
                                     prefs.setModelAccelerator(LocalRuntime.LiteRT, model.modelId, backend)
@@ -658,15 +704,17 @@ fun ProviderConfigureLiteRT(
                                 }
                             },
                             label = { Text(backend) },
-                            enabled = !busy && model.modelId in installed,
+                            enabled = !busy && metadataReady && model.modelId in installed &&
+                                hardware?.textBackendIssue(backend) == null,
                         )
                     }
                     key(model.modelId) {
                         LiteRtBenchmarkTester(
                             modelId = model.modelId,
-                            configuredAccelerator = modelAccelerators[model.modelId] ?: "GPU",
-                            enabled = !busy && model.modelId in installed,
+                            configuredAccelerator = selectedBackend,
+                            enabled = !busy && metadataReady && model.modelId in installed && hardware?.runtimeVersionIssue() == null,
                             modifier = Modifier.size(40.dp),
+                            hardware = hardware,
                         )
                     }
                 }

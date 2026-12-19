@@ -264,9 +264,13 @@ class LiteRtProvider(
             )
         }
 
-        // Box-style model backend: a fixed explicit CPU/GPU/NPU choice, default GPU.
-        // Never infer it from a previous Engine result or a global CPU fallback cache.
-        val selectedBackend = prefs.modelAccelerator(LocalRuntime.LiteRT, params.model.modelId)
+        // Keep an explicit per-model choice. Only the default for new models uses
+        // native file capabilities; never infer a fallback from an earlier engine failure.
+        val hardware = LiteRtModelMetadata.hardwareInfo(java.io.File(modelPath))
+        val selectedBackend = prefs.modelAccelerator(
+            LocalRuntime.LiteRT, params.model.modelId, hardware?.defaultTextBackend() ?: "GPU",
+        )
+        hardware?.requireTextBackend(selectedBackend)
 
         // Per-model defaults curated to mirror Gallery's `model_allowlists/1_0_13.json`
         // (topK / topP / temperature / maxTokens / multimodal flags / speculative decoding).

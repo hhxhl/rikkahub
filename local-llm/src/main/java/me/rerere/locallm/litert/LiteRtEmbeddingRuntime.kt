@@ -178,6 +178,8 @@ class LiteRtEmbeddingRuntime(
 
     private fun acquireLocked(key: Key): EmbeddingEngine {
         loaded?.let { if (it.key == key) return it.engine }
+        val hardware = LiteRtModelMetadata.hardwareInfo(File(key.path))
+        hardware?.requireTextBackend(key.backend.name)
         disposeLocked()
         val start = SystemClock.elapsedRealtime()
         val beforePss = Debug.getPss()

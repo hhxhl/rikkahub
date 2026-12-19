@@ -164,15 +164,15 @@ class LocalRuntimePreferences(private val context: Context) {
     }
 
     /** Model-specific backend. Existing Agent CPU fallback caches are deliberately ignored.
-     *  New or unconfigured models default to GPU, matching Box's LiteRT path. */
+     *  Unconfigured chat models prefer GPU when the native file metadata permits it. */
     fun modelAcceleratorsFlow(runtime: LocalRuntime): Flow<Map<String, String>> =
         context.localRuntimeDataStore.data.map { prefs ->
             decodeInstalledMap(prefs[modelAcceleratorsKey(runtime)])
         }
 
-    suspend fun modelAccelerator(runtime: LocalRuntime, fileName: String): String =
+    suspend fun modelAccelerator(runtime: LocalRuntime, fileName: String, defaultBackend: String = "GPU"): String =
         modelAcceleratorsFlow(runtime).first()[fileName]
-            ?.takeIf { it == "CPU" || it == "GPU" || it == "NPU" } ?: "GPU"
+            ?.takeIf { it == "CPU" || it == "GPU" || it == "NPU" } ?: defaultBackend
 
     /** Move the former global embedding preference to the selected model once.
      *  Never overwrite an explicit model-level setting, including one set during startup. */

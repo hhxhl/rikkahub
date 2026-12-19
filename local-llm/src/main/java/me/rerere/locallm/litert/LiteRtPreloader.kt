@@ -71,6 +71,9 @@ class LiteRtPreloader(
         val path = prefs.installedModels(LocalRuntime.LiteRT)[modelFile]
             ?: return LiteRtRuntime.PreloadResult.FAILED
         if (!File(path).isFile) return LiteRtRuntime.PreloadResult.FAILED
+        val hardware = LiteRtModelMetadata.hardwareInfo(File(path))
+        val accelerator = prefs.modelAccelerator(LocalRuntime.LiteRT, modelFile, hardware?.defaultTextBackend() ?: "GPU")
+        hardware?.requireTextBackend(accelerator)
         val config = LiteRtModelMetadata.runtimeConfig(File(path), modelFile)
         val limits = LiteRtModelFile.resolveContextLimits(File(path), modelFile, config)
         val settings = prefs.liteRtRuntimeSettings(LocalRuntime.LiteRT)
@@ -81,7 +84,7 @@ class LiteRtPreloader(
         val imageSupport = settings.visionEnabled && config.supportsImage && config.visionAccelerator != null
         return runtime.preloadEngine(
             modelPath = path,
-            preferredAccel = prefs.modelAccelerator(LocalRuntime.LiteRT, modelFile),
+            preferredAccel = accelerator,
             maxNumTokens = tokens,
             supportImage = imageSupport,
             supportAudio = settings.audioEnabled && config.supportsAudio,

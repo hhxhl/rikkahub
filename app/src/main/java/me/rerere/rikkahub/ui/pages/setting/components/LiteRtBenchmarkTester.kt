@@ -38,6 +38,7 @@ import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.Tools
 import me.rerere.locallm.LocalRuntimePreferences
 import me.rerere.locallm.litert.LiteRtBenchmarkRunner
+import me.rerere.locallm.litert.LiteRtModelHardware
 import me.rerere.locallm.litert.LiteRtRuntime
 import me.rerere.rikkahub.BuildConfig
 import me.rerere.rikkahub.R
@@ -51,6 +52,7 @@ fun LiteRtBenchmarkTester(
     configuredAccelerator: String,
     enabled: Boolean,
     modifier: Modifier = Modifier,
+    hardware: LiteRtModelHardware? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -111,8 +113,9 @@ fun LiteRtBenchmarkTester(
         val p = prefill.toIntOrNull()
         val d = decode.toIntOrNull()
         val n = runCount.toIntOrNull()
+        val backendIssue = hardware?.textBackendIssue(accelerator)
         val valid = p != null && p in 1..8192 &&
-            d != null && d in 1..4096 && n != null && n in 1..10
+            d != null && d in 1..4096 && n != null && n in 1..10 && backendIssue == null
         AlertDialog(
             onDismissRequest = { if (!running) dialogOpen = false },
             title = { Text(stringResource(R.string.litert_benchmark_title)) },
@@ -138,10 +141,11 @@ fun LiteRtBenchmarkTester(
                                     }
                                 },
                                 label = { Text(backend) },
-                                enabled = !running,
+                                enabled = !running && hardware?.textBackendIssue(backend) == null,
                             )
                         }
                     }
+                    backendIssue?.let { Text(it) }
                     FilterChip(selected = realPrompt, onClick = { realPrompt = !realPrompt }, label = { Text("实际文本测试") }, enabled = !running)
                     Text("推测解码启用时自动使用实际文本测试；关闭推测解码后也可选择它进行同条件对比。预填充长度为近似值，结果显示实际 Token 数。")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -181,7 +185,7 @@ fun LiteRtBenchmarkTester(
                             Text("上下文：请求 ${config.contextTokens}t · 实际 $actual")
                             Text("IrModel：${if (config.gpuUseIrModel) "开" else "关"} · 推测解码：${config.speculativeMode}")
                             Text(if (stats.realPrompt) "实际文本测试（非固定 Token）" else "固定 Token 测试")
-                            Text("视觉：${config.visionBackend ?: "关"} · 音频：${if (config.audioEnabled) "CPU" else "关"}")
+                            Text("视觉：${config.visionBackend ?: "关"} · 音频：${config.audioBackend ?: "关"}")
                             if (stats.accelerator != "NPU") {
                                 Text("Top K：${config.topK} · Top P：${config.topP} · Temperature：${config.temperature}")
                             }

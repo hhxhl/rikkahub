@@ -1297,21 +1297,27 @@ class LiteRtRuntime(
     /** Engine initialization shared by cold generation and background preload. */
     @OptIn(ExperimentalApi::class)
     private suspend fun createEngineWithBackend(engineKey: EngineKey, accel: String): Engine {
+        val hardware = withContext(Dispatchers.IO) {
+            LiteRtModelMetadata.hardwareInfo(File(engineKey.modelPath))
+        }
+        hardware?.requireTextBackend(accel)
         val backend = acceleratorToBackend(accel)
-        // Vision backend MUST be GPU for Gemma 3n; audio backend MUST be CPU (Gallery's
-        // mandate). Leave each null when the caller didn't request that modality so the
-        // engine doesn't allocate the corresponding executor memory.
-        // Vision backend mirrors Gallery's `LlmChatModelHelper`: configurable per model
-        // via the visionAccelerator label. GPU is default (Gemma 3n / 4 train with GPU
-        // vision); CPU and NPU are valid alternates the SDK accepts.
-        val visionBackend: Backend? = if (engineKey.supportImage) {
-            when (engineKey.visionAccelerator) {
-                "cpu" -> Backend.CPU()
-                "npu", "tpu" -> Backend.NPU(nativeLibraryDir = context.applicationInfo.nativeLibraryDir)
-                else -> Backend.GPU()
-            }
+        // Only instantiate requested media executors. Prefer the existing working
+        // backend when the native model supports it; otherwise use native priority.
+        val visionPreference = when (engineKey.visionAccelerator) {
+            "cpu" -> "CPU"
+            "npu", "tpu" -> "NPU"
+            else -> "GPU"
+        }
+        val visionChoice = if (engineKey.supportImage) {
+            hardware?.visionBackend(visionPreference) ?: visionPreference
         } else null
-        val audioBackend: Backend? = if (engineKey.supportAudio) Backend.CPU() else null
+        val audioChoice = if (engineKey.supportAudio) hardware?.audioBackend() ?: "CPU" else null
+        val visionBackend = visionChoice?.let(::acceleratorToBackend)
+        val audioBackend = audioChoice?.let(::acceleratorToBackend)
+        android.util.Log.i("LiteRtRuntime", "model hardware: model=${File(engineKey.modelPath).name} " +
+            "text=$accel reported=${hardware?.text?.backends} vision=$visionChoice audio=$audioChoice " +
+            "npuBrand=${hardware?.text?.npuBrand} soc=${hardware?.text?.socName} minRuntime=${hardware?.minRuntimeVersion}")
 
         // cacheDir: matches Google AI Edge Gallery's LlmChatModelHelper exactly. Only set
         // when the model path is the ADB push debug location (/data/local/tmp). For

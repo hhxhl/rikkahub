@@ -5,6 +5,8 @@ import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.provider.Model
 import me.rerere.ai.provider.ModelType
 import com.google.ai.edge.litertlm.ModelInfo
+import com.google.ai.edge.litertlm.Modality as NativeModality
+import com.google.ai.edge.litertlm.NpuBrand
 import com.google.ai.edge.litertlm.ExperimentalApi
 import java.io.File
 
@@ -32,25 +34,33 @@ object LiteRtModelMetadata {
         val temperature: Double,
         val dynamicContext: Boolean? = null,
         val speculativeDecoding: Boolean? = null,
+        val hardware: LiteRtModelHardware? = null,
+        val embedding: Boolean = false,
+        val embeddingContext: Int? = null,
     )
 
     // Keep only scalar metadata, never a native ModelInfo handle. Serialize concurrent
     // preload/request reads and invalidate on file replacement, just like EngineKey.
     internal class FileInfoCache(private val read: (String) -> FileInfo?) {
         private data class Key(val path: String, val size: Long, val modified: Long)
-        private var cached: Pair<Key, FileInfo>? = null
+        // A few installed models may be inspected together by the settings page.
+        // Bound the cache to scalar snapshots; never retain the model or native handle.
+        private val cached = LinkedHashMap<Key, FileInfo>(8, 0.75f, true)
 
         private fun key(file: File) = Key(file.absolutePath, file.length(), file.lastModified())
 
         @Synchronized
         fun inspect(file: File): FileInfo? {
             val before = key(file)
-            cached?.takeIf { it.first == before }?.let { return it.second }
-            cached = null
+            cached[before]?.let { return it }
+            cached.keys.removeAll { it.path == before.path }
             val info = read(before.path)
             // Do not return or cache metadata from a concurrently replaced file.
             if (key(file) != before) return null
-            if (info != null) cached = before to info
+            if (info != null) {
+                cached[before] = info
+                if (cached.size > 8) cached.remove(cached.keys.first())
+            }
             return info
         }
     }
@@ -59,25 +69,46 @@ object LiteRtModelMetadata {
 
     internal fun inspect(file: File): FileInfo? = fileInfoCache.inspect(file)
 
+    /** Read the same cached snapshot used by inference; call from an IO coroutine. */
+    fun hardwareInfo(file: File): LiteRtModelHardware? = inspect(file)?.hardware
+
+    @OptIn(ExperimentalApi::class)
+    private fun readBackendProfile(model: ModelInfo, modality: NativeModality): LiteRtBackendProfile =
+        LiteRtBackendProfile(
+            backends = runCatching { model.supportedBackends(modality).map { it.name } }.getOrDefault(emptyList()),
+            npuBrand = runCatching { model.npuBrand(modality).takeUnless { it == NpuBrand.UNKNOWN }?.name }.getOrNull(),
+            socName = runCatching { model.socName(modality) }.getOrNull()?.takeIf { it.isNotBlank() },
+        )
+
     @OptIn(ExperimentalApi::class)
     private fun readFileInfo(path: String): FileInfo? =
         runCatching {
             ModelInfo.from(path).use { model ->
-                val llm = model as? ModelInfo.Llm ?: return@use null
+                if (model !is ModelInfo.Llm && model !is ModelInfo.Embedding) return@use null
+                val llm = model as? ModelInfo.Llm
                 // An unavailable field must not discard all other successfully read metadata.
-                val modalities = runCatching { llm.inputModalities() }.getOrNull()
-                val sampler = runCatching { llm.defaultSamplerParams() }.getOrNull()
+                val modalities = runCatching { model.inputModalities() }.getOrNull()
+                val sampler = llm?.let { runCatching { it.defaultSamplerParams() }.getOrNull() }
+                val context = runCatching { model.maxContextTokens() }.getOrNull()
                 FileInfo(
-                    ceiling = runCatching { llm.maxContextTokens() }.getOrNull()?.takeIf { it in 128..(1 shl 20) },
+                    ceiling = context?.takeIf { it in 128..(1 shl 20) },
                     vision = modalities?.vision,
                     audio = modalities?.audio,
-                    thinking = runCatching { llm.supportsThinking() }.getOrNull(),
-                    tools = runCatching { llm.supportsFunctionCalling() }.getOrNull(),
+                    thinking = llm?.let { runCatching { it.supportsThinking() }.getOrNull() },
+                    tools = llm?.let { runCatching { it.supportsFunctionCalling() }.getOrNull() },
                     topK = sampler?.topK ?: 0,
                     topP = sampler?.topP?.toDouble() ?: Double.NaN,
                     temperature = sampler?.temperature?.toDouble() ?: Double.NaN,
-                    dynamicContext = runCatching { llm.isDynamicContext() }.getOrNull(),
-                    speculativeDecoding = runCatching { llm.hasSpeculativeDecodingSupport() }.getOrNull(),
+                    dynamicContext = runCatching { model.isDynamicContext() }.getOrNull(),
+                    speculativeDecoding = llm?.let { runCatching { it.hasSpeculativeDecodingSupport() }.getOrNull() },
+                    hardware = LiteRtModelHardware(
+                        text = readBackendProfile(model, NativeModality.TEXT),
+                        vision = if (modalities?.vision == true) readBackendProfile(model, NativeModality.VISION) else null,
+                        audio = if (modalities?.audio == true) readBackendProfile(model, NativeModality.AUDIO) else null,
+                        minRuntimeVersion = runCatching { model.minRuntimeVersion() }.getOrNull()?.takeIf { it.isNotBlank() },
+                    ),
+                    embedding = model is ModelInfo.Embedding,
+                    embeddingContext = context?.takeIf { it > 0 && model is ModelInfo.Embedding },
                 )
             }
         }.getOrNull()
@@ -114,25 +145,20 @@ object LiteRtModelMetadata {
     }
 
     fun modelForFile(file: File, modelId: String = file.name): Model {
-        val embedding = runCatching {
-            ModelInfo.from(file.absolutePath).use { info ->
-                if (info is ModelInfo.Embedding) {
-                    Model(
-                        modelId = modelId,
-                        displayName = LiteRtCatalog.displayNameFor(modelId),
-                        type = ModelType.EMBEDDING,
-                        outputModalities = emptyList(),
-                        contextLength = runCatching { info.maxContextTokens() }.getOrDefault(0)
-                            .takeIf { it > 0 } ?: 0,
-                    )
-                } else null
-            }
-        }.getOrNull()
-        if (embedding != null) return embedding
+        val info = inspect(file)
+        if (info?.embedding == true) {
+            return Model(
+                modelId = modelId,
+                displayName = LiteRtCatalog.displayNameFor(modelId),
+                type = ModelType.EMBEDDING,
+                outputModalities = emptyList(),
+                contextLength = info.embeddingContext ?: 0,
+            )
+        }
         val config = runtimeConfig(file, modelId)
         val modalities = if (config.supportsImage) listOf(Modality.TEXT, Modality.IMAGE) else listOf(Modality.TEXT)
         val abilities = buildList {
-            if (canDeclareTools(modelId, inspect(file)?.tools)) add(ModelAbility.TOOL)
+            if (canDeclareTools(modelId, info?.tools)) add(ModelAbility.TOOL)
             if (config.supportsThinking) add(ModelAbility.REASONING)
         }
         return Model(modelId = modelId, displayName = LiteRtCatalog.displayNameFor(modelId),

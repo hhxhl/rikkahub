@@ -45,6 +45,26 @@ class LiteRtBenchmarkCsvTest {
         assertEquals(false, config.speculativeDecoding)
         assertEquals(false, config.gpuUseIrModel)
     }
+    @Test
+    fun `benchmark uses native media backend selection without enabling disabled modalities`() {
+        val model = LiteRtModelDefaults.forModelFile("gemma-4-E2B-it.litertlm")
+        val hardware = LiteRtModelHardware(
+            vision = LiteRtBackendProfile(listOf("CPU")),
+            audio = LiteRtBackendProfile(listOf("GPU")),
+        )
+        val config = LiteRtBenchmarkRunner.resolveConfiguration(
+            model, LiteRtRuntimeSettings(), "GPU", 4096, 4096, false, hardware,
+        )
+        assertEquals("CPU", config.visionBackend)
+        assertEquals("GPU", config.audioBackend)
+        val disabled = LiteRtBenchmarkRunner.resolveConfiguration(
+            model, LiteRtRuntimeSettings(visionEnabled = false, audioEnabled = false),
+            "GPU", 4096, 4096, false, hardware,
+        )
+        assertEquals(null, disabled.visionBackend)
+        assertEquals(null, disabled.audioBackend)
+    }
+
     private fun info(init: Double, prefill: Double, decode: Double): LiteRtBenchmarkRunner.Metrics = LiteRtBenchmarkRunner.Metrics(
         initTimeInSecond = init,
         timeToFirstTokenInSecond = 0.5,
