@@ -142,7 +142,7 @@ data class RuntimeToolCall(val id: String, val name: String, val argumentsJson: 
 /** Each SDK manual-tool callback contains its own completed calls, not a cumulative list. */
 internal fun runtimeToolChunk(requestId: String, firstIndex: Int, calls: List<ToolCall>): List<RuntimeToolCall> =
     calls.mapIndexed { index, call ->
-        RuntimeToolCall("litert-$requestId-tool-${firstIndex + index}", call.name, argumentsToJson(call.arguments))
+        RuntimeToolCall("litert-$requestId-tool-${firstIndex + index}", call.name, LiteRtRuntime.argumentsToJson(call.arguments))
     }
 
 /** Optional SDK metrics; no prompt, token contents or tool arguments are logged. */
