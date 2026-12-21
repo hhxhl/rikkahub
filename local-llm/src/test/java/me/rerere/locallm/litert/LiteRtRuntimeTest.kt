@@ -4,6 +4,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import me.rerere.ai.agent.AgentFinishReason
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -78,6 +79,18 @@ class LiteRtRuntimeTest {
         assertFalse(shouldRetainToolContinuation("chat", true, setOf("other")))
         assertFalse(shouldRetainToolContinuation("chat", false, setOf("chat")))
         assertFalse(shouldRetainToolContinuation(null, true, setOf("chat")))
+    }
+
+    @Test
+    fun `only a terminal exit of the last owning agent discards a pending batch`() {
+        // A locally denied tool ends with Completed, with no follow-up SDK send.
+        assertTrue(shouldDiscardToolBatch("chat", "chat", 0, AgentFinishReason.Completed))
+        assertTrue(shouldDiscardToolBatch("chat", "chat", 0, AgentFinishReason.RepeatedToolFailure))
+        assertTrue(shouldDiscardToolBatch("chat", "chat", 0, null))
+        assertFalse(shouldDiscardToolBatch("chat", "chat", 0, AgentFinishReason.AwaitingApproval(setOf("call"))))
+        assertFalse(shouldDiscardToolBatch("chat", "chat", 0, AgentFinishReason.Paused))
+        assertFalse(shouldDiscardToolBatch("chat", "other", 0, AgentFinishReason.Completed))
+        assertFalse(shouldDiscardToolBatch("chat", "chat", 1, AgentFinishReason.Completed))
     }
 
     @Test
@@ -592,16 +605,44 @@ class LiteRtRuntimeTest {
     private val assistantToolText =
         """<tool_call>{"name":"get_time_info","arguments":{}}</tool_call>""" +
         "\n<tool_result>{\"time\":\"06:16:00\"}</tool_result>"
+    private val timePart = NativeReplayPart.Tool("get_time_info", "{}", """{"time":"06:16:00"}""", "batch")
     private val completedTimeTurn = CompletedNativeToolTurn(
         precedingTurns = toolPrefix,
-        assistantBeforeFinalReply = assistantToolText,
+        assistantBeforeFinalReply = Turn(ROLE_ASSISTANT, assistantToolText, listOf(timePart)),
         finalReply = "现在是 06:16。",
     )
+
+    private val finalTimeAssistant = Turn(
+        ROLE_ASSISTANT, assistantToolText + completedTimeTurn.finalReply,
+        listOf(timePart, NativeReplayPart.Text("现在是 "), NativeReplayPart.Text("06:16。")),
+    )
+
+    @Test
+    fun `identical rendered tool text cannot hide changed native parts`() {
+        val reply = NativeReplayPart.Text(completedTimeTurn.finalReply)
+        for (parts in listOf(
+            listOf(NativeReplayPart.Text(finalTimeAssistant.rawText)),
+            listOf(timePart.copy(batchId = "other"), reply),
+            listOf(timePart.copy(argumentsJson = """{"extra":1}"""), reply),
+            listOf(timePart.copy(output = "different"), reply),
+            listOf(timePart.copy(name = "other"), reply),
+            listOf(timePart, timePart, reply),
+            listOf(timePart, NativeReplayPart.Text("edited")),
+        )) {
+            val changed = finalTimeAssistant.copy(nativeParts = parts)
+            val history = toolPrefix + changed + Turn(ROLE_USER, "继续")
+            assertEquals(null, reconciledToolTurnSignatures(completedTimeTurn, history))
+            // Never fall back to an old processed list after failed reconciliation.
+            assertEquals(null, LiteRtRuntime.reusableInputTokens(
+                history.dropLast(1).map { it.signature }, completedTimeTurn, null, history, emptyList(),
+            ))
+        }
+    }
 
     @Test
     fun `native TOOL completion can warm append when finalized host history matches exactly`() {
         val history = toolPrefix + listOf(
-            Turn(ROLE_ASSISTANT, assistantToolText + completedTimeTurn.finalReply),
+            finalTimeAssistant,
             Turn(ROLE_USER, "刚才聊了什么？"),
         )
         val processed = reconciledToolTurnSignatures(completedTimeTurn, history)
@@ -614,7 +655,7 @@ class LiteRtRuntimeTest {
     @Test
     fun `native TOOL completion fails closed on edited or missing results and reply`() {
         val valid = toolPrefix + listOf(
-            Turn(ROLE_ASSISTANT, assistantToolText + completedTimeTurn.finalReply),
+            finalTimeAssistant,
             Turn(ROLE_USER, "继续"),
         )
         assertEquals(null, reconciledToolTurnSignatures(null, valid))
@@ -631,7 +672,7 @@ class LiteRtRuntimeTest {
     @Test
     fun `native TOOL completion refuses empty output and changed synthetic prefix`() {
         val valid = toolPrefix + listOf(
-            Turn(ROLE_ASSISTANT, assistantToolText + completedTimeTurn.finalReply),
+            finalTimeAssistant,
             Turn(ROLE_USER, "继续"),
         )
         assertEquals(null, reconciledToolTurnSignatures(completedTimeTurn.copy(finalReply = ""), valid))

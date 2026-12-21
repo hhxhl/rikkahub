@@ -3,6 +3,8 @@ package me.rerere.locallm.litert
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import me.rerere.ai.core.ReasoningLevel
+import me.rerere.ai.ui.UIMessage
+import me.rerere.ai.ui.UIMessagePart
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,6 +21,69 @@ import org.junit.Test
  * is still `true` at the moment of the doomed first load).
  */
 class LiteRtProviderTest {
+    @Test
+    fun `LiteRT folds only the generated reminder into the adjacent real user turn`() {
+        val tag = "<time_reminder>Current time: Monday, 10:00</time_reminder>"
+        val reminder = UIMessage.user(tag).copy(isSynthetic = true)
+        val question = UIMessage.user("问题").copy(knowledgeContext = "资料")
+        val answer = UIMessage.assistant("回答")
+        val next = UIMessage.user("继续")
+        val later = reminder.copy(parts = listOf(UIMessagePart.Text(tag.replace("10:00", "12:00"))))
+        val first = listOf(reminder, question).mergeLiteRtTimeReminders().single()
+        assertEquals(question.copy(parts = listOf(UIMessagePart.Text(tag + "\n\n")) + question.parts), first)
+        val history = listOf(reminder, question, answer)
+        val prefix = history.mergeLiteRtTimeReminders()
+        val appended = (history + later + next).mergeLiteRtTimeReminders()
+        assertEquals(listOf(first, answer), prefix)
+        assertEquals(prefix, appended.dropLast(1))
+        assertEquals(next.id, appended.last().id)
+        assertEquals(2, appended.last().parts.size)
+        assertEquals(1, question.parts.size)
+
+        for (unchanged in listOf(
+            listOf(UIMessage.user(tag), question),
+            listOf(reminder, answer, question),
+            listOf(reminder, question.copy(isContextCheckpoint = true)),
+            listOf(reminder, question.copy(isSynthetic = true)),
+            listOf(UIMessage.user("notice").copy(isSynthetic = true), question),
+        )) assertEquals(unchanged, unchanged.mergeLiteRtTimeReminders())
+    }
+
+    @Test
+    fun `time reminder preserves a single warm append and counts toward input tokens`() {
+        val tag = "<time_reminder>Current time: Monday, 12:00 (2 h since last message)</time_reminder>"
+        val messages = listOf(UIMessage.user(tag).copy(isSynthetic = true), UIMessage.user("继续"))
+        for (history in listOf(emptyList(), listOf(Turn(ROLE_USER, "问题"), Turn(ROLE_ASSISTANT, "回答")))) {
+            fun warmCost(input: List<UIMessage>) = LiteRtRuntime.reusablePrewarmedInputTokens(
+                true, history.map { it.signature },
+                history + input.map { msg ->
+                    Turn(ROLE_USER, msg.parts.filterIsInstance<UIMessagePart.Text>().joinToString("") { it.text })
+                }, emptyList(),
+            )
+            assertNull(warmCost(messages))
+            assertEquals(
+                LiteRtTokenEstimator.incrementalInputTokens(tag + "\n\n继续"),
+                warmCost(messages.mergeLiteRtTimeReminders()),
+            )
+        }
+    }
+
+    @Test
+    fun `provider allows text prewarm with any combination of media backends`() {
+        val messages = listOf(UIMessage.user("question"), UIMessage.assistant("answer"))
+        val turns = listOf(Turn(ROLE_USER, "question"), Turn(ROLE_ASSISTANT, "answer"))
+        for (vision in listOf(false, true)) for (audio in listOf(false, true)) {
+            assertTrue(acceptsLiteRtInput(true, emptyList(), emptyList(), vision, audio))
+            assertTrue(acceptsLiteRtInput(true, messages, turns, vision, audio))
+            assertFalse(acceptsLiteRtInput(true, messages, emptyList(), vision, audio))
+            assertFalse(acceptsLiteRtInput(true, messages.take(1), turns.take(1), vision, audio))
+            for (part in listOf(UIMessagePart.Image("file:///one.png"), UIMessagePart.Audio("file:///one.wav"))) {
+                val mixed = listOf(messages.first().copy(parts = listOf(part)), messages.last())
+                assertFalse(acceptsLiteRtInput(true, mixed, turns, vision, audio))
+            }
+        }
+    }
+
     @Test
     fun `native context exhaustion is not lost when tools are present`() {
         assertEquals("max_tokens", liteRtFinishReason("max_tokens", 0))

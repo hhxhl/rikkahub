@@ -32,6 +32,54 @@ internal fun localToolBatchId(id: String): String? =
     id.takeIf { it.startsWith("litert-") && it.substringAfterLast("-tool-", "").toIntOrNull() != null }
         ?.substringBeforeLast("-tool-")
 
+/**
+ * TimeReminderTransformer emits a separate synthetic USER. Fold only its adjacent
+ * reminder after template rendering, so KV sees one appended user turn on every path.
+ */
+internal fun List<UIMessage>.mergeLiteRtTimeReminders(): List<UIMessage> {
+    if (none { it.isSynthetic && it.role == MessageRole.USER }) return this
+    return buildList<UIMessage>(size) {
+        for (message in this@mergeLiteRtTimeReminders) {
+            val previous = lastOrNull()
+            if (message.role == MessageRole.USER && !message.isSynthetic && !message.isContextCheckpoint &&
+                previous != null && previous.role == MessageRole.USER && previous.isSynthetic && !previous.isContextCheckpoint
+            ) {
+                val reminder = (previous.parts.singleOrNull() as? UIMessagePart.Text)?.text
+                if (reminder != null && reminder.startsWith("<time_reminder>") && reminder.endsWith("</time_reminder>")) {
+                    removeAt(lastIndex)
+                    add(message.copy(parts = listOf(UIMessagePart.Text(reminder + "\n\n")) + message.parts))
+                    continue
+                }
+            }
+            add(message)
+        }
+    }
+}
+
+/** Keep prewarm eligibility tied to the actual prefix, even on a multimodal engine. */
+internal fun acceptsLiteRtInput(
+    prefixOnly: Boolean,
+    messages: List<UIMessage>,
+    turns: List<Turn>,
+    visionEnabled: Boolean,
+    audioEnabled: Boolean,
+): Boolean {
+    if (prefixOnly) {
+        return turns.size == messages.size && messages.none { message ->
+            message.parts.any { it is UIMessagePart.Image || it is UIMessagePart.Audio ||
+                it is UIMessagePart.Document || it is UIMessagePart.Video }
+        } && nativePrewarmHistory(turns) != null
+    }
+    val user = messages.lastOrNull()?.takeIf { it.role == MessageRole.USER }
+    require(visionEnabled || user?.parts?.none { it is UIMessagePart.Image } != false) {
+        "The selected local model does not support image input"
+    }
+    require(audioEnabled || user?.parts?.none { it is UIMessagePart.Audio } != false) {
+        "The selected local model does not support audio input"
+    }
+    return true
+}
+
 /** A local prompt did not fit; compression may retry with smaller complete batches. */
 class LocalContextBudgetException(message: String, cause: Throwable? = null) : IllegalArgumentException(message, cause)
 
@@ -443,7 +491,7 @@ class LiteRtProvider(
         // Build the full turn signatures before any cold-path history budgeting.
         // Only the Runtime can verify that this exact history and configuration reuse KV.
         // TOOL-role messages are already represented inline in the assistant Tool parts.
-        var trimmed = messages.filter {
+        var trimmed = messages.mergeLiteRtTimeReminders().filter {
             it.role != MessageRole.SYSTEM && it.role != MessageRole.TOOL
         }
         val untrimmedTurnCount = trimmed.size
@@ -537,13 +585,13 @@ class LiteRtProvider(
         // reported instead of silently changing the model's capabilities.
         val effectiveSupportImage = runtimeSettings.visionEnabled && config.supportsImage && config.visionAccelerator != null
         val effectiveSupportAudio = runtimeSettings.audioEnabled && config.supportsAudio
-        // A multimodal engine can prefill a text-only prefix. Check the actual history
-        // here and let the runtime recheck the incoming turn before reusing that KV.
+        if (!acceptsLiteRtInput(prefixOnly, trimmed, turns, effectiveSupportImage, effectiveSupportAudio)) {
+            Log.i(TAG, "perf: prefixPrewarm=skipped reason=unsupported-prefix")
+            return@withGenerationReservation
+        }
         if (prefixOnly) {
-            if (params.sessionId == null ||
-                (combinedSystem.isBlank() && nativeTools.isEmpty() && trimmed.isEmpty()) ||
-                turns.size != trimmed.size || nativePrewarmHistory(turns) == null) {
-                Log.i(TAG, "perf: prefixPrewarm=skipped reason=unsupported-prefix")
+            if (params.sessionId == null || (combinedSystem.isBlank() && nativeTools.isEmpty() && trimmed.isEmpty())) {
+                Log.i(TAG, "perf: prefixPrewarm=skipped reason=empty-or-unscoped")
                 return@withGenerationReservation
             }
             val estimatedHistory = LiteRtTokenEstimator.estimateTextTokens(renderColdBlob(turns))
@@ -552,13 +600,6 @@ class LiteRtProvider(
                 return@withGenerationReservation
             }
             Log.i(TAG, "perf: prefixPrewarm=prepare historyTurns=${turns.size} historyEstimatedTokens=$estimatedHistory")
-        }
-        val latestUser = trimmed.lastOrNull()?.takeIf { it.role == MessageRole.USER }
-        require(effectiveSupportImage || latestUser?.parts?.none { it is UIMessagePart.Image } != false) {
-            "The selected local model does not support image input"
-        }
-        require(effectiveSupportAudio || latestUser?.parts?.none { it is UIMessagePart.Audio } != false) {
-            "The selected local model does not support audio input"
         }
 
         // ---- Engine load with full per-model + per-call config ----

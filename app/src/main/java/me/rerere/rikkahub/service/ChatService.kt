@@ -899,7 +899,12 @@ class ChatService(
                         // only an active local agent may protect its pending TOOL batch.
                         flow {
                             liteRtRuntime.withActiveAgentRun(conversationId.toString()) {
-                                agentEvents.collect { emit(it) }
+                                var localFinish: AgentFinishReason? = null
+                                agentEvents.collect { event ->
+                                    if (event is AgentEvent.Finished) localFinish = event.reason
+                                    emit(event)
+                                }
+                                localFinish
                             }
                         }
                     } else agentEvents

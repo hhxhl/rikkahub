@@ -30,6 +30,7 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.trySendBlocking
+import me.rerere.ai.agent.AgentFinishReason
 import me.rerere.ai.ui.UIMessagePart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -172,9 +173,23 @@ internal data class PendingToolBatch(
  */
 internal data class CompletedNativeToolTurn(
     val precedingTurns: List<Turn>,
-    val assistantBeforeFinalReply: String,
+    val assistantBeforeFinalReply: Turn,
     val finalReply: String,
-)
+) {
+    /** A literal rendering of a tool call cannot substitute for the original native parts. */
+    fun matches(assistant: Turn): Boolean {
+        val before = assistantBeforeFinalReply
+        if (assistant.role != ROLE_ASSISTANT || finalReply.isBlank()) return false
+        if (assistant.rawText != before.rawText + finalReply) return false
+        val prefix = before.nativeParts
+        if (prefix.none { it is NativeReplayPart.Tool } || assistant.nativeParts.size <= prefix.size) return false
+        if (assistant.nativeParts.subList(0, prefix.size) != prefix) return false
+        // A streamed final reply can be split across several visible text parts.
+        val tail = assistant.nativeParts.drop(prefix.size)
+        return tail.all { it is NativeReplayPart.Text } &&
+            tail.joinToString("") { (it as NativeReplayPart.Text).text } == finalReply
+    }
+}
 
 /**
  * Reconcile the completed SDK tool turn with RikkaHub's returned conversation.
@@ -187,13 +202,11 @@ internal fun reconciledToolTurnSignatures(
     completed: CompletedNativeToolTurn?,
     history: List<Turn>,
 ): List<String>? {
-    if (completed == null || completed.finalReply.isBlank()) return null
+    if (completed == null) return null
     if (history.size != completed.precedingTurns.size + 2) return null
     if (history.last().role != ROLE_USER) return null
     if (history.dropLast(2) != completed.precedingTurns) return null
-    val assistant = history[history.lastIndex - 1]
-    if (assistant.role != ROLE_ASSISTANT) return null
-    if (assistant.rawText != completed.assistantBeforeFinalReply + completed.finalReply) return null
+    if (!completed.matches(history[history.lastIndex - 1])) return null
     return history.dropLast(1).map { it.signature }
 }
 
@@ -623,19 +636,28 @@ class LiteRtRuntime(
     /** Keep only the active session's pending TOOL continuation until the ordinary
      * idle deadline. AgentLoop returns on approval/finish/pause; cancellation releases
      * the scope too. No runtime mutex is held while host tools execute. */
-    suspend fun <T> withActiveAgentRun(sessionId: String, block: suspend () -> T): T {
+    suspend fun withActiveAgentRun(sessionId: String, block: suspend () -> AgentFinishReason?) {
         mutex.withLock {
             activeAgentRuns[sessionId] = (activeAgentRuns[sessionId] ?: 0) + 1
             armIdleTeardown()
         }
+        var reason: AgentFinishReason? = null
         try {
-            return block()
+            reason = block()
         } finally {
             withContext(NonCancellable) {
                 mutex.withLock {
                     val remaining = (activeAgentRuns[sessionId] ?: 1) - 1
                     if (remaining > 0) activeAgentRuns[sessionId] = remaining
                     else activeAgentRuns.remove(sessionId)
+                    // A denied or locally completed batch has no further SDK send to consume it.
+                    val current = loaded
+                    if (current != null && current.unacknowledgedStop == null && current.pendingToolBatch != null &&
+                        shouldDiscardToolBatch(current.sessionId, sessionId, remaining, reason)
+                    ) {
+                        current.pendingToolBatch = null
+                        current.processed.clear()
+                    }
                     // An expired background grace can now release the engine immediately.
                     armIdleTeardown()
                 }
@@ -1594,8 +1616,8 @@ class LiteRtRuntime(
             val completedToolTurn = instance.completedToolTurn
             val syncedToolPrefix = reconciledToolTurnSignatures(completedToolTurn, history)
             instance.completedToolTurn = null  // one-shot; mismatches must fall back to Cold
+            if (completedToolTurn != null) instance.processed.clear()
             if (syncedToolPrefix != null) {
-                instance.processed.clear()
                 instance.processed.addAll(syncedToolPrefix)
                 android.util.Log.i("LiteRtRuntime", "streamTurns: tool turn history synchronized")
             } else if (completedToolTurn != null) {
@@ -1842,7 +1864,7 @@ class LiteRtRuntime(
                                 // exact final rendering on the next call before Warm reuse.
                                 instance.completedToolTurn = CompletedNativeToolTurn(
                                     precedingTurns = history.dropLast(1).toList(),
-                                    assistantBeforeFinalReply = history.last().rawText,
+                                    assistantBeforeFinalReply = history.last(),
                                     finalReply = fullResponse,
                                 )
                             }
@@ -2114,7 +2136,9 @@ class LiteRtRuntime(
             val matched = matchNativeToolResults(pending, history, supplied)
             if (matched != null) return LiteRtTokenEstimator.incrementalInputTokens("", matched)
             if (supplied.isNotEmpty() || last.role != ROLE_USER) return null
-            val prefix = reconciledToolTurnSignatures(completed, history) ?: processed
+            val prefix = if (completed == null) processed else {
+                reconciledToolTurnSignatures(completed, history) ?: return null
+            }
             return if (planTurns(prefix, history.map { it.signature }, false) is TurnPlan.Warm) {
                 LiteRtTokenEstimator.incrementalInputTokens(last.rawText)
             } else null
@@ -2192,6 +2216,15 @@ internal fun shouldRetainToolContinuation(
     hasPendingToolBatch: Boolean,
     activeAgentSessions: Set<String>,
 ): Boolean = hasPendingToolBatch && sessionId != null && sessionId in activeAgentSessions
+
+/** Only the last run of the owning session can retire a batch. A null reason means cancellation or error. */
+internal fun shouldDiscardToolBatch(
+    owner: String?,
+    sessionId: String,
+    remainingRuns: Int,
+    reason: AgentFinishReason?,
+): Boolean = owner == sessionId && remainingRuns == 0 &&
+    reason !is AgentFinishReason.AwaitingApproval && reason != AgentFinishReason.Paused
 
 /** Zero means due now; a reserved request is checked again without closing its engine. */
 internal fun idleReleaseWaitMs(
