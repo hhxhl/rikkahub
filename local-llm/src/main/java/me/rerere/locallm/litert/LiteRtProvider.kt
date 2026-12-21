@@ -537,13 +537,13 @@ class LiteRtProvider(
         // reported instead of silently changing the model's capabilities.
         val effectiveSupportImage = runtimeSettings.visionEnabled && config.supportsImage && config.visionAccelerator != null
         val effectiveSupportAudio = runtimeSettings.audioEnabled && config.supportsAudio
-        // Prewarm only complete native text history that fits the ordinary cold budget.
-        // Do not trim history, generate compression summaries, or invoke tools speculatively.
+        // A multimodal engine can prefill a text-only prefix. Check the actual history
+        // here and let the runtime recheck the incoming turn before reusing that KV.
         if (prefixOnly) {
-            if (params.sessionId == null || effectiveSupportImage || effectiveSupportAudio ||
+            if (params.sessionId == null ||
                 (combinedSystem.isBlank() && nativeTools.isEmpty() && trimmed.isEmpty()) ||
                 turns.size != trimmed.size || nativePrewarmHistory(turns) == null) {
-                Log.i(TAG, "perf: prefixPrewarm=skipped reason=unsupported-history-or-model")
+                Log.i(TAG, "perf: prefixPrewarm=skipped reason=unsupported-prefix")
                 return@withGenerationReservation
             }
             val estimatedHistory = LiteRtTokenEstimator.estimateTextTokens(renderColdBlob(turns))

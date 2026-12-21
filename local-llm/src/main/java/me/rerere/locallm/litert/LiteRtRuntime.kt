@@ -2,9 +2,6 @@ package me.rerere.locallm.litert
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.os.Build
-import android.os.PerformanceHintManager
-import android.os.Process
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
@@ -327,7 +324,7 @@ private fun JsonElement.toToolValue(): Any? = when (this) {
 }
 
 /** Rebuild a TOOL-ending assistant turn with real MODEL(toolCalls) -> TOOL roles.
- * The final TOOL message must be sent through sendMessageAsync, not prefilled twice.
+ * The final TOOL message must be sent through sendMessageStream, not prefilled twice.
  */
 internal fun nativeColdToolContinuation(
     history: List<Turn>,
@@ -852,14 +849,16 @@ class LiteRtRuntime(
         if (!isCurrent()) return@withLock PreloadResult.FAILED
         val existing = loaded
         if (existing?.engineKey == key) return@withLock PreloadResult.READY
-        // streamTurns holds this same mutex for the entire generation. Protect also
-        // the gap between ensureLoaded and streamTurns (which are separate calls).
-        if (existing != null && shouldDeferModelSwitch(existing.pendingStreamOwner != null)) {
-            return@withLock PreloadResult.DEFERRED
-        }
-        // User selected another local model while A is idle. Close A before loading B,
-        // rather than keeping two large models resident on an 8 GB phone.
         if (existing != null) {
+            // Host tools run outside the mutex. Only speculative preloads should wait
+            // for a live continuation. Real requests still go through ensureLoaded.
+            val activeToolContinuation = shouldRetainToolContinuation(
+                existing.sessionId, existing.pendingToolBatch != null, activeAgentRuns.keys,
+            )
+            if (shouldDeferModelSwitch(existing.pendingStreamOwner != null, activeToolContinuation)) {
+                return@withLock PreloadResult.DEFERRED
+            }
+            // Close A before loading B to keep only one chat engine resident.
             try { existing.conversation.close() } catch (_: Throwable) {}
             try { existing.engine.close() } catch (_: Throwable) {}
             loaded = null
@@ -1576,32 +1575,6 @@ class LiteRtRuntime(
         requireWarm: Boolean = false,
         decoding: me.rerere.locallm.LiteRtDecodingSettings = me.rerere.locallm.LiteRtDecodingSettings(),
     ): Flow<StreamEvent> = channelFlow {
-        // GPU-boost the inference. Three levers, in order of effectiveness:
-        //   1. PerformanceHintManager (API 33+). Opens a hint session for this thread
-        //      with a 50ms target — the OS scheduler treats the process as doing
-        //      sustained compute and refuses to downclock GPU/CPU like it would for a
-        //      productivity app. This is exactly what Android game engines use.
-        //   2. THREAD_PRIORITY_URGENT_DISPLAY on the calling thread. LiteRT's native
-        //      worker threads inherit nice values from their creator; boosting our
-        //      thread propagates a higher scheduling priority into the compute work.
-        //   3. (Manifest) game_mode_config.xml declares we accept PERFORMANCE mode,
-        //      so OEM game-mode frameworks (Adreno GPP, Mali frame rate control,
-        //      Tensor Game Mode) also bump GPU clocks + relax DCVS throttling.
-        // All cleaned up in the finally so an idle app doesn't keep the boost.
-        val callerTid = Process.myTid()
-        val originalPriority = runCatching {
-            Process.getThreadPriority(callerTid)
-        }.getOrDefault(Process.THREAD_PRIORITY_DEFAULT)
-        val hintSession = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching {
-                val phm = context.getSystemService(PerformanceHintManager::class.java)
-                phm?.createHintSession(intArrayOf(callerTid), 50_000_000L)  // 50 ms target
-            }.getOrNull()
-        } else null
-        runCatching {
-            Process.setThreadPriority(callerTid, Process.THREAD_PRIORITY_URGENT_DISPLAY)
-        }
-
         try { mutex.withLock {
             requireSafeEngineLocked()
             val instance = loaded
@@ -1817,7 +1790,7 @@ class LiteRtRuntime(
                 }
             }
             try {
-            conv.sendMessageAsync(
+            conv.sendMessageStream(
                 inputMessage,
                 object : MessageCallback {
                     override fun onMessage(message: Message) {
@@ -1974,8 +1947,6 @@ class LiteRtRuntime(
                 }
             }
         } } finally {
-            runCatching { hintSession?.close() }
-            runCatching { Process.setThreadPriority(callerTid, originalPriority) }
             // Arm (or re-arm) the idle teardown. A new turn cancels the prior schedule and
             // starts a fresh window from now; no turn keeps the existing one ticking.
             armIdleTeardown()
@@ -2093,7 +2064,7 @@ class LiteRtRuntime(
          */
         /**
          * SDK-native Cold recovery. The newest user input must NOT be in initialMessages:
-         * it is passed separately to sendMessageAsync and includes current-turn media.
+         * it is passed separately to sendMessageStream and includes current-turn media.
          * Null means this is an agent/tool continuation, not a fresh user turn.
          */
         internal fun nativeInitialHistory(
@@ -2152,8 +2123,8 @@ class LiteRtRuntime(
         internal fun shouldRecreateForCold(pristineConversation: Boolean): Boolean =
             !pristineConversation
 
-        internal fun shouldDeferModelSwitch(pendingStream: Boolean): Boolean =
-            pendingStream
+        internal fun shouldDeferModelSwitch(pendingStream: Boolean, activeToolContinuation: Boolean): Boolean =
+            pendingStream || activeToolContinuation
 
         internal fun planTurns(
             processed: List<String>,

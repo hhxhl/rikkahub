@@ -112,6 +112,23 @@ class LiteRtRuntimeTest {
     }
 
     @Test
+    fun `a prewarmed text prefix accepts text but falls back for either media type`() {
+        val history = listOf(Turn(ROLE_USER, "question"), Turn(ROLE_ASSISTANT, "answer"))
+        val prefix = history.map { it.signature }
+        val text = Turn(ROLE_USER, "next")
+        val image = text.copy(images = listOf(me.rerere.ai.ui.UIMessagePart.Image("file:///one.png")))
+        val audio = text.copy(audio = listOf(me.rerere.ai.ui.UIMessagePart.Audio("file:///one.wav")))
+        fun append(turn: Turn) = LiteRtRuntime.reusablePrewarmedInputTokens(true, prefix, history + turn, emptyList())
+
+        assertEquals(2, nativePrewarmHistory(history)?.size)
+        assertTrue(append(text) != null)
+        for (media in listOf(image, audio)) {
+            assertEquals(null, append(media))
+            assertEquals(null, nativePrewarmHistory(listOf(media, history.last())))
+        }
+    }
+
+    @Test
     fun `prewarm skips media and incomplete tools`() {
         val user = Turn(ROLE_USER, "question")
         val attachment = user.copy(images = listOf(me.rerere.ai.ui.UIMessagePart.Image("file:///one.png")))
@@ -335,8 +352,20 @@ class LiteRtRuntimeTest {
 
     @Test
     fun `a model switch must wait when ensureLoaded has not started streaming`() {
-        assertTrue(LiteRtRuntime.shouldDeferModelSwitch(pendingStream = true))
-        assertFalse(LiteRtRuntime.shouldDeferModelSwitch(pendingStream = false))
+        assertTrue(LiteRtRuntime.shouldDeferModelSwitch(pendingStream = true, activeToolContinuation = false))
+        assertFalse(LiteRtRuntime.shouldDeferModelSwitch(pendingStream = false, activeToolContinuation = false))
+    }
+
+    @Test
+    fun `speculative model switch waits only for the matching live tool continuation`() {
+        fun defer(pending: Boolean, active: Set<String>) = LiteRtRuntime.shouldDeferModelSwitch(
+            pendingStream = false,
+            activeToolContinuation = shouldRetainToolContinuation("chat", pending, active),
+        )
+        assertTrue(defer(true, setOf("chat")))
+        assertFalse(defer(true, setOf("other")))
+        assertFalse(defer(true, emptySet()))
+        assertFalse(defer(false, setOf("chat")))
     }
 
     @Test
