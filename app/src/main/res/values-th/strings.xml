@@ -682,7 +682,6 @@
   <string name="setting_display_page_show_thinking_content_title">แสดงเนื้อหาการคิด</string>
   <string name="setting_display_page_show_token_usage_desc">แสดงการใช้ Token และจำนวนข้อความ</string>
   <string name="setting_display_page_show_token_usage_title">แสดงสถิติ Token &amp; บริบท</string>
-  <string name="setting_display_page_show_updates_desc">เลือกว่าจะแสดงการแจ้งเตือนอัปเดตแอปหรือไม่</string>
   <string name="setting_display_page_volume_key_scroll_desc">เลื่อนหน้าด้วยปุ่มปรับระดับเสียง เหมาะสำหรับหน้าจอ e-ink</string>
   <string name="setting_display_page_volume_key_scroll_ratio">ระยะการเลื่อน</string>
   <string name="setting_display_page_volume_key_scroll_title">เลื่อนหน้าด้วยปุ่มปรับระดับเสียง</string>
@@ -783,7 +782,6 @@
   <string name="setting_page_chat_storage">การจัดการพื้นที่จัดเก็บ</string>
   <string name="setting_page_chat_storage_desc">%1$d ไฟล์, %2$.2f MB</string>
   <string name="setting_page_code_display_settings">การแสดงโค้ด</string>
-  <string name="setting_display_page_show_updates_title">แสดงการอัปเดต</string>
   <string name="setting_display_page_show_user_avatar_desc">แสดงอวตารผู้ใช้ในข้อความแชทหรือไม่</string>
   <string name="setting_display_page_show_user_avatar_title">แสดงอวตารผู้ใช้</string>
   <string name="setting_display_page_skip_crop_image_desc">ข้ามหน้าจอการครอปหลังจากนำเข้าภาพหรือถ่ายภาพ</string>
@@ -1111,11 +1109,6 @@
   <string name="translator_page_translate">แปลภาษา</string>
   <string name="tts">TTS</string>
   <string name="unpin_chat">เลิกปักหมุดแชท</string>
-  <string name="update_card_check_failed">ตรวจสอบการอัปเดตไม่สำเร็จ</string>
-  <string name="update_card_close">ปิด</string>
-  <string name="update_card_downloading">กำลังดาวน์โหลด โปรดดูความคืบหน้าที่แถบสถานะ</string>
-  <string name="update_card_new_version_found">พบเวอร์ชันใหม่ %s</string>
-  <string name="update_card_unknown_error">เกิดข้อผิดพลาดที่ไม่ทราบสาเหตุ</string>
   <string name="upload_file">อัปโหลดไฟล์</string>
   <string name="workspace_detail_tab_files">ไฟล์</string>
   <string name="workspace_detail_import_file">นำเข้าไฟล์</string>
@@ -1311,12 +1304,6 @@
   <string name="assistant_page_context_message_limit_hint">ป้อน 0 เพื่อไม่จำกัด มิฉะนั้นค่าที่มากกว่าจะดีกว่า แนะนำให้ตั้งเป็น 0 หรืออย่างน้อย 20</string>
   <string name="assistant_page_context_message_limit_too_small">ขีดจำกัดข้อความบริบทต้องไม่น้อยกว่า %1$d และได้ถูกรีเซ็ตเป็น %1$d แล้ว</string>
   <string name="assistant_page_context_message_limit_warning">การจำกัดบริบทจะทำให้แคชพรอมต์ใช้งานไม่ได้ทุกครั้งที่มีการตัดบริบท ขีดจำกัดที่มากขึ้นจะตัดน้อยครั้งลง ส่วนแบบไม่จำกัดจะไม่ตัดเลยและรักษาแคชไว้ได้อย่างสมบูรณ์</string>
-  <string name="setting_update_reminder_enabled">เปิดการแจ้งเตือนการอัปเดตอยู่</string>
-  <string name="setting_update_reminder_paused_until">หยุดชั่วคราวจนถึง %1$s</string>
-  <string name="setting_update_reminder_pause_title">หยุดการแจ้งเตือนการอัปเดตชั่วคราว</string>
-  <string name="setting_update_reminder_pause_description">เลือกระยะเวลาที่จะหยุดการแจ้งเตือนการอัปเดตชั่วคราว การแจ้งเตือนจะกลับมาโดยอัตโนมัติ</string>
-  <string name="setting_update_reminder_pause_days">%1$d วัน</string>
-  <string name="setting_update_reminder_resume_now">กลับมาแจ้งเตือนทันที</string>
   <string name="imggen_page_selected_count">เลือกแล้ว: %1$d</string>
   <string name="imggen_page_select_image">เลือกรูปภาพ</string>
   <string name="workspace_detail_compatibility_mode">โหมดความเข้ากันได้</string>

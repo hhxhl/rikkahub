@@ -89,6 +89,16 @@ class SettingsFieldsTest {
     }
 
     @Test
+    fun `legacy update reminder setting is ignored without losing display preferences`() {
+        val preferences = mutablePreferencesOf(
+            SettingsStore.DISPLAY_SETTING to """{"userNickname":"me","updateCheckDisabledUntilEpochMillis":123456789}""",
+        )
+
+        assertEquals("me", preferences.toSettings().displaySetting.userNickname)
+        assertFalse("updateCheckDisabledUntilEpochMillis" in JsonInstant.encodeToString(preferences.toSettings().displaySetting))
+    }
+
+    @Test
     fun `unknown reasoning level reads as auto`() {
         val preferences = mutablePreferencesOf(SettingsStore.FAST_MODEL_REASONING_LEVEL to "REMOVED_LEVEL")
 

@@ -802,8 +802,6 @@
   <string name="setting_display_page_show_thinking_content_title">إظهار محتوى التفكير</string>
   <string name="setting_display_page_show_token_usage_desc">عرض استخدام Token وعدد الرسائل</string>
   <string name="setting_display_page_show_token_usage_title">إظهار إحصاءات Token والسياق</string>
-  <string name="setting_display_page_show_updates_desc">ما إذا كان سيتم عرض إشعارات تحديث التطبيق</string>
-  <string name="setting_display_page_show_updates_title">إظهار التحديثات</string>
   <string name="setting_display_page_show_user_avatar_desc">تحديد ما إذا كان سيتم عرض صورة المستخدم الرمزية في رسائل الدردشة</string>
   <string name="setting_display_page_show_user_avatar_title">إظهار صورة المستخدم الرمزية</string>
   <string name="setting_display_page_skip_crop_image_desc">تخطي واجهة الاقتصاص بعد استيراد الصور أو التقاطها</string>
@@ -1156,12 +1154,6 @@
   <string name="setting_tts_page_voice_name">اسم الصوت</string>
   <string name="setting_tts_page_voice_name_description">اسم الصوت</string>
   <string name="setting_tts_page_voice_name_placeholder">Kore</string>
-  <string name="setting_update_reminder_enabled">تذكيرات التحديث مفعّلة</string>
-  <string name="setting_update_reminder_pause_days">%1$d أيام</string>
-  <string name="setting_update_reminder_pause_description">اختر مدة إيقاف تذكيرات التحديث مؤقتًا. ستستأنف تلقائيًا.</string>
-  <string name="setting_update_reminder_pause_title">إيقاف تذكيرات التحديث مؤقتًا</string>
-  <string name="setting_update_reminder_paused_until">متوقفة حتى %1$s</string>
-  <string name="setting_update_reminder_resume_now">استئناف الآن</string>
   <string name="settings">الإعدادات</string>
   <string name="share">مشاركة</string>
   <string name="share_handler_page_title">اختر مساعدًا</string>
@@ -1274,11 +1266,6 @@
   <string name="translator_page_translate">ترجم</string>
   <string name="tts">TTS</string>
   <string name="unpin_chat">إلغاء تثبيت الدردشة</string>
-  <string name="update_card_check_failed">فشل التحقق من التحديث</string>
-  <string name="update_card_close">إغلاق</string>
-  <string name="update_card_downloading">جارٍ التنزيل، يرجى التحقق من شريط الحالة لمتابعة التقدم</string>
-  <string name="update_card_new_version_found">تم العثور على إصدار جديد %s</string>
-  <string name="update_card_unknown_error">خطأ غير معروف</string>
   <string name="upload_file">رفع ملف</string>
   <string name="use_web_search">البحث في الويب</string>
   <string name="user_default_name">المستخدم</string>
