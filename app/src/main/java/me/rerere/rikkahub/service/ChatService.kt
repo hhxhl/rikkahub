@@ -837,7 +837,7 @@ class ChatService(
             // 中途压缩把检查点插在回复之后；重新生成较早的消息时后面还有别的节点，不压缩
             val canCompress = regenerateNodeId == null || conversation.messageNodes.lastOrNull()?.id == regenerateNodeId
 
-            val turn = requestFactory.createContext(settings, conversation)
+            val turn = requestFactory.createContext(settings, conversation, target.history)
             requestFactory.prepareKnowledge(turn, target.history)?.let { prepared ->
                 val node = conversation.getMessageNodeByMessageId(prepared.id)
                 if (node != null) {
@@ -1362,8 +1362,13 @@ class ChatService(
             node.currentMessage.getTools().any { it.isPending || it.canResumeExecution }
         }) { context.getString(R.string.chat_page_compress_handle_pending_tools) }
 
-        // 必须和对话用同一个模型、同一套请求组装，才能命中提示词缓存
-        val turn = requestFactory.createContext(settingsStore.awaitLoaded(), conversation)
+        // 必须和对话用同一个模型、同一套请求组装，才能命中提示词缓存；
+        // 历史也传完整的，只传要压缩的那段会让工具列表和对话不一致
+        val turn = requestFactory.createContext(
+            settings = settingsStore.awaitLoaded(),
+            conversation = conversation,
+            history = conversation.currentMessages,
+        )
         val summary = requestFactory.generateCompressionSummary(
             turn = turn,
             messages = conversation.currentMessages.take(endIndex),

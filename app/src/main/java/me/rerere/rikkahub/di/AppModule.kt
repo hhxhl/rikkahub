@@ -1,11 +1,13 @@
 package me.rerere.rikkahub.di
 
+import android.content.Context
 import kotlinx.serialization.json.Json
 import me.rerere.rikkahub.AppScope
 import me.rerere.rikkahub.data.ai.ChatRequestFactory
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.event.AppEventBus
+import me.rerere.rikkahub.data.files.DocumentReader
 import me.rerere.rikkahub.phoneuse.PhoneUseManager
 import me.rerere.rikkahub.service.BackgroundShellManager
 import me.rerere.rikkahub.service.ChatFloatingTracker
@@ -97,6 +99,8 @@ val appModule = module {
         )
     }
 
+    single { DocumentReader(cacheDir = get<Context>().cacheDir) }
+
     single {
         ChatToolFactory(
             context = get(),
@@ -107,6 +111,7 @@ val appModule = module {
             skillManager = get(),
             workspaceRepository = get(),
             backgroundShellManager = get(),
+            documentReader = get(),
         )
     }
 
@@ -128,6 +133,7 @@ val appModule = module {
             workspaceRepository = get(),
             knowledgeRepository = get(),
             mcpManager = get(),
+            documentReader = get(),
         )
     }
 

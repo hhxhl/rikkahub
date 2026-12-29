@@ -6,10 +6,12 @@ import kotlinx.serialization.json.jsonObject
 import me.rerere.ai.core.Tool
 import me.rerere.ai.provider.BuiltInTools
 import me.rerere.ai.provider.Model
+import me.rerere.ai.provider.ModelAbility
 import me.rerere.ai.ui.UIMessagePart
 import me.rerere.rikkahub.data.ai.mcp.McpManager
 import me.rerere.rikkahub.data.ai.tools.local.LocalTools
 import me.rerere.rikkahub.data.datastore.Settings
+import me.rerere.rikkahub.data.files.DocumentReader
 import me.rerere.rikkahub.data.files.FileFolders
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.repository.ConversationRepository
@@ -46,6 +48,7 @@ class ChatToolFactory(
     private val skillManager: SkillManager,
     private val workspaceRepository: WorkspaceRepository,
     private val backgroundShellManager: BackgroundShellManager,
+    private val documentReader: DocumentReader,
 ) {
     suspend fun createTools(
         settings: Settings,
@@ -53,10 +56,17 @@ class ChatToolFactory(
         model: Model,
         conversationId: Uuid,
         workspaceCwd: String? = null,
+        documents: List<UIMessagePart.Document> = emptyList(),
+        documentPolicy: DocumentReadPolicy = DocumentReadPolicy(),
     ): List<Tool> {
         val workspaceTools =
             createWorkspaceToolsIfReady(assistant.workspaceId?.toString(), workspaceCwd, conversationId)
         val tools = buildList {
+            // Attachment reading takes priority only while long attachments exist. LiteRT may still drop it
+            // when the declaration budget cannot fit it; the provider corrects the preview notice then.
+            if (ModelAbility.TOOL in model.abilities || documentPolicy.local) {
+                addAll(createDocumentTools(documents, documentPolicy) { documentReader.read(it) })
+            }
             if (assistant.enableMemory) {
                 addAll(buildMemoryTools(memoryRepository, assistant.memoryId))
             }

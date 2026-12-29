@@ -31,6 +31,9 @@ import me.rerere.ai.ui.remoteMcpApprovalRequest
 import me.rerere.rikkahub.R
 import me.rerere.rikkahub.data.ai.prompts.buildMemoryPrompt
 import me.rerere.rikkahub.data.ai.tools.ChatToolFactory
+import me.rerere.rikkahub.data.ai.tools.DocumentReadPolicy
+import me.rerere.rikkahub.data.ai.tools.READ_DOCUMENT_TOOL
+import me.rerere.rikkahub.data.ai.tools.attachedDocuments
 import me.rerere.rikkahub.data.ai.tools.local.reuseAppLaunchResult
 import me.rerere.rikkahub.data.ai.transformers.Base64ImageToLocalFileTransformer
 import me.rerere.rikkahub.data.ai.transformers.DocumentAsPromptTransformer
@@ -50,6 +53,7 @@ import me.rerere.rikkahub.data.ai.transformers.transforms
 import me.rerere.rikkahub.data.ai.transformers.visualTransforms
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.datastore.findProvider
+import me.rerere.rikkahub.data.files.DocumentReader
 import me.rerere.rikkahub.data.model.Assistant
 import me.rerere.rikkahub.data.model.Conversation
 import me.rerere.rikkahub.data.model.MemoryFile
@@ -92,6 +96,7 @@ class ChatTurnContext(
     val workspaceCwd: String?,
     val memories: List<MemoryFile>,
     val tools: List<Tool>,
+    val documentPolicy: DocumentReadPolicy,
 )
 
 /** 把会话变成发给模型的请求：系统提示词、上下文裁剪、输入输出转换都在这里 */
@@ -105,12 +110,13 @@ class ChatRequestFactory(
     workspaceRepository: WorkspaceRepository,
     private val knowledgeRepository: me.rerere.rikkahub.data.knowledge.KnowledgeRepository,
     private val mcpManager: McpManager,
+    documentReader: DocumentReader,
 ) {
     private val inputTransformers: List<InputMessageTransformer> = listOf(
         TimeReminderTransformer,
         PromptInjectionTransformer,
         PlaceholderTransformer,
-        DocumentAsPromptTransformer,
+        DocumentAsPromptTransformer(documentReader),
         OcrTransformer,
         templateTransformer,
         WorkspaceReminderTransformer(workspaceRepository),
@@ -122,8 +128,17 @@ class ChatRequestFactory(
         RegexOutputTransformer,
     )
 
-    /** 解析本轮的助手、模型、记忆和工具；MCP 服务名不合法时抛出 InvalidMcpServerNamesException */
-    suspend fun createContext(settings: Settings, conversation: Conversation): ChatTurnContext {
+    /**
+     * 解析本轮的助手、模型、记忆和工具；MCP 服务名不合法时抛出 InvalidMcpServerNamesException。
+     *
+     * [history] 是本轮能看到的消息，还没按检查点裁剪，读取附件的工具只能访问其中的附件：
+     * 重新生成较早的回复时不能读到之后才上传的文件，已经压缩掉的仍然可以读。
+     */
+    suspend fun createContext(
+        settings: Settings,
+        conversation: Conversation,
+        history: List<UIMessage>,
+    ): ChatTurnContext {
         // 模型、思考级别、搜索、工具等以会话上固定的配置为准
         val assistant = settings.getAssistantOf(conversation)
         val stored = settings.getStoredAssistantOf(conversation)
@@ -131,6 +146,19 @@ class ChatRequestFactory(
         val model = settings.getChatModelOf(conversation)
             ?: throw IllegalStateException("No chat model selected")
         val provider = model.findProvider(settings.providers) ?: error("Provider not found")
+        val documents = history.attachedDocuments()
+        val documentPolicy = if (provider is ProviderSetting.LiteRtLocal && documents.isNotEmpty()) {
+            val local = providerManager.getProvider("local_litert") as LiteRtProvider
+            val capacity = local.knowledgeInputCapacity(model.modelId)
+            val checkpoint = history.indexOfLast { it.isContextCheckpoint }
+            val lastAssistantIndex = history.indexOfLast { it.role == MessageRole.ASSISTANT }
+            val previous = history.getOrNull(lastAssistantIndex)
+                ?.takeIf { lastAssistantIndex > checkpoint && it.contextCapacityTokens != null && it.modelId == model.id }
+                ?.contextTokens()
+            val userText = history.lastOrNull()?.takeIf { it.role == MessageRole.USER }?.toText().orEmpty()
+            val remaining = if (previous != null) capacity - previous - knowledgeTokens(userText) - 96 else capacity
+            DocumentReadPolicy.forLocal(capacity, documents.size, remaining)
+        } else DocumentReadPolicy()
         return ChatTurnContext(
             settings = settings,
             assistant = assistant,
@@ -146,7 +174,10 @@ class ChatRequestFactory(
                 model = model,
                 conversationId = conversation.id,
                 workspaceCwd = conversation.workspaceCwd,
+                documents = documents,
+                documentPolicy = documentPolicy,
             ),
+            documentPolicy = documentPolicy,
         )
     }
 
@@ -211,7 +242,7 @@ class ChatRequestFactory(
                     part is UIMessagePart.Video || part is UIMessagePart.Document
             } }) return
         if (!isCurrent()) return
-        val turn = createContext(settings, conversation)
+        val turn = createContext(settings, conversation, history)
         val step = buildStep(turn, history)
         if (!isCurrent()) return
         val local = providerManager.getProvider("local_litert") as LiteRtProvider
@@ -408,6 +439,8 @@ class ChatRequestFactory(
             settings = turn.settings,
             processingStatus = processingStatus,
             workspaceCwd = turn.workspaceCwd,
+            canReadDocuments = turn.tools.any { it.name == READ_DOCUMENT_TOOL } && !preserveHistory,
+            documentPolicy = turn.documentPolicy,
         ).map { it.withKnowledgeContext() }.expandNotices()
         val params = TextGenerationParams(
             model = turn.model,

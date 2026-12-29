@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import me.rerere.ai.provider.Model
 import me.rerere.ai.ui.UIMessage
+import me.rerere.rikkahub.data.ai.tools.DocumentReadPolicy
 import me.rerere.rikkahub.data.datastore.Settings
 import me.rerere.rikkahub.data.model.Assistant
 
@@ -14,6 +15,9 @@ class TransformerContext(
     val settings: Settings,
     val processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     val workspaceCwd: String? = null,
+    /** 这次请求带了读取附件的工具，长附件可以只附开头一段 */
+    val canReadDocuments: Boolean = false,
+    val documentPolicy: DocumentReadPolicy = DocumentReadPolicy(),
 )
 
 interface MessageTransformer {
@@ -66,6 +70,8 @@ suspend fun List<UIMessage>.transforms(
     settings: Settings,
     processingStatus: MutableStateFlow<String?> = MutableStateFlow(null),
     workspaceCwd: String? = null,
+    canReadDocuments: Boolean = false,
+    documentPolicy: DocumentReadPolicy = DocumentReadPolicy(),
 ): List<UIMessage> {
     val ctx = TransformerContext(
         context = context,
@@ -74,6 +80,8 @@ suspend fun List<UIMessage>.transforms(
         settings = settings,
         processingStatus = processingStatus,
         workspaceCwd = workspaceCwd,
+        canReadDocuments = canReadDocuments,
+        documentPolicy = documentPolicy,
     )
     return transformers.fold(this) { acc, transformer ->
         transformer.transform(ctx, acc)
